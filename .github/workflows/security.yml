@@ -47,7 +47,7 @@ jobs:
       - name: Audit Python dependencies
         run: pip-audit -r requirements.txt
       - name: Run Bandit
-        run: bandit -r . -x ./.git,./.venv,./venv,./tests -ll -f txt
+        run: bandit -r . -x ./.git,./.venv,./venv,./tests -ll -f txt -o bandit-report.txt
       - name: Upload Bandit report
         if: always()
         uses: actions/upload-artifact@v6
