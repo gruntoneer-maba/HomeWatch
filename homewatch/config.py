@@ -71,7 +71,8 @@ class WebhookConfig:
 
 @dataclass
 class WebConfig:
-    host: str = "0.0.0.0"
+    # Loopback is the safe default; set host: 0.0.0.0 explicitly to expose on the LAN.
+    host: str = "127.0.0.1"
     port: int = 8080
     username: str = "admin"
     password: str = ""           # required - the app refuses to start without one
