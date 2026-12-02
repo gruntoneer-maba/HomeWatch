@@ -1,0 +1,122 @@
+"""Object detection with YOLOX (Apache-2.0) via OpenCV DNN - no PyTorch needed."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+import cv2
+import numpy as np
+
+COCO_CLASSES = [
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
+    "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat", "dog",
+    "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella",
+    "handbag", "tie", "suitcase", "frisbee", "skis", "snowboard", "sports ball", "kite",
+    "baseball bat", "baseball glove", "skateboard", "surfboard", "tennis racket", "bottle",
+    "wine glass", "cup", "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
+    "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch", "potted plant",
+    "bed", "dining table", "toilet", "tv", "laptop", "mouse", "remote", "keyboard", "cell phone",
+    "microwave", "oven", "toaster", "sink", "refrigerator", "book", "clock", "vase", "scissors",
+    "teddy bear", "hair drier", "toothbrush",
+]
+
+
+@dataclass
+class Detection:
+    label: str
+    confidence: float
+    box: tuple[int, int, int, int]  # x1, y1, x2, y2 in frame pixels
+
+    @property
+    def center(self) -> tuple[float, float]:
+        x1, y1, x2, y2 = self.box
+        return (x1 + x2) / 2, (y1 + y2) / 2
+
+
+class ObjectDetector(Protocol):
+    def detect(self, frame: np.ndarray, min_confidence: float) -> list[Detection]: ...
+
+
+def letterbox(img: np.ndarray, size: int = 640) -> tuple[np.ndarray, float]:
+    h, w = img.shape[:2]
+    r = min(size / h, size / w)
+    resized = cv2.resize(img, (int(w * r), int(h * r)), interpolation=cv2.INTER_LINEAR)
+    out = np.full((size, size, 3), 114, dtype=np.uint8)
+    out[: resized.shape[0], : resized.shape[1]] = resized
+    return out, r
+
+
+def _grids(size: int, strides=(8, 16, 32)) -> tuple[np.ndarray, np.ndarray]:
+    grids, exp = [], []
+    for s in strides:
+        n = size // s
+        xv, yv = np.meshgrid(np.arange(n), np.arange(n))
+        g = np.stack((xv, yv), 2).reshape(-1, 2)
+        grids.append(g)
+        exp.append(np.full((g.shape[0], 1), s))
+    return np.concatenate(grids).astype(np.float32), np.concatenate(exp).astype(np.float32)
+
+
+def decode_yolox(raw: np.ndarray, scale: float, size: int, min_confidence: float,
+                 nms_threshold: float = 0.45) -> list[Detection]:
+    """Turn raw YOLOX output (N x 85) into boxes in original-image pixels."""
+    out = raw.reshape(-1, raw.shape[-1]).astype(np.float32).copy()
+    grids, strides = _grids(size)
+    if out.shape[0] != grids.shape[0]:
+        raise ValueError(f"Unexpected YOLOX output shape {raw.shape}")
+    out[:, :2] = (out[:, :2] + grids) * strides
+    out[:, 2:4] = np.exp(out[:, 2:4]) * strides
+
+    cls_scores = out[:, 5:] * out[:, 4:5]
+    cls_ids = cls_scores.argmax(1)
+    scores = cls_scores[np.arange(len(cls_ids)), cls_ids]
+    keep = scores >= min_confidence
+    if not keep.any():
+        return []
+    out, cls_ids, scores = out[keep], cls_ids[keep], scores[keep]
+
+    cx, cy, w, h = (out[:, i] / scale for i in range(4))
+    boxes_xywh = np.stack([cx - w / 2, cy - h / 2, w, h], 1)
+    # class-aware NMS: offset boxes per class so different classes don't suppress each other
+    offset = cls_ids[:, None].astype(np.float32) * 10000
+    nms_boxes = boxes_xywh.copy()
+    nms_boxes[:, :2] += offset
+    idx = cv2.dnn.NMSBoxes(nms_boxes.tolist(), scores.tolist(), min_confidence, nms_threshold)
+    dets = []
+    for i in np.array(idx).flatten():
+        x, y, bw, bh = boxes_xywh[i]
+        label = COCO_CLASSES[cls_ids[i]] if cls_ids[i] < len(COCO_CLASSES) else str(cls_ids[i])
+        dets.append(Detection(label, float(scores[i]),
+                              (int(max(x, 0)), int(max(y, 0)), int(x + bw), int(y + bh))))
+    return dets
+
+
+class YoloxDetector:
+    def __init__(self, model_path: str, input_size: int = 640, use_cuda: bool = False):
+        self.size = input_size
+        self.net = cv2.dnn.readNet(model_path)
+        if use_cuda:
+            self.net.setPreferableBackend(cv2.dnn.DNN_BACKEND_CUDA)
+            self.net.setPreferableTarget(cv2.dnn.DNN_TARGET_CUDA)
+
+    def detect(self, frame: np.ndarray, min_confidence: float = 0.5) -> list[Detection]:
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        img, scale = letterbox(rgb, self.size)
+        blob = np.transpose(img, (2, 0, 1))[None].astype(np.float32)
+        self.net.setInput(blob)
+        raw = self.net.forward()
+        dets = decode_yolox(raw, scale, self.size, min_confidence)
+        h, w = frame.shape[:2]
+        return [Detection(d.label, d.confidence,
+                          (d.box[0], d.box[1], min(d.box[2], w - 1), min(d.box[3], h - 1)))
+                for d in dets]
+
+
+def in_zone(det: Detection, zone: list[list[float]] | None, shape: tuple[int, int]) -> bool:
+    """True if the bottom-centre of the box (where the object 'stands') is inside the zone."""
+    if not zone:
+        return True
+    h, w = shape[:2]
+    poly = np.array([[p[0] * w, p[1] * h] for p in zone], dtype=np.float32)
+    x1, _, x2, y2 = det.box
+    return cv2.pointPolygonTest(poly, ((x1 + x2) / 2, float(y2)), False) >= 0

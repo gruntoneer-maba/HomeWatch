@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Faces · HomeWatch{% endblock %}
+{% block body %}
+<form class="card" method="post" action="/faces/upload" enctype="multipart/form-data">
+  <h2>Add a person</h2>
+  <p class="muted">Upload 3–5 clear photos of their face (different angles and lighting work best).</p>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input name="name" list="known" placeholder="Name" required>
+  <input type="file" name="images" accept="image/*" multiple required>
+  <button>Add</button>
+</form>
+<datalist id="known">{% for p in people %}<option>{{ p }}</option>{% endfor %}</datalist>
+
+<h2>Known people</h2>
+{% for name, samples in people.items() %}
+<div class="card person">
+  <div class="camhead"><strong>{{ name }}</strong> <span class="muted small">{{ samples|length }} photo(s)</span>
+    <form method="post" action="/faces/person/delete" onsubmit="return confirm('Remove {{ name }}?')">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ name }}">
+      <button class="danger small">Remove</button></form></div>
+  <div class="thumbs">
+  {% for s in samples %}
+    <form method="post" action="/faces/sample/{{ s.id }}/delete" class="thumb">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <img src="/media/known/{{ s.id }}" alt=""><button title="Delete photo">×</button></form>
+  {% endfor %}
+  </div>
+</div>
+{% else %}<p class="muted">No one enrolled yet.</p>{% endfor %}
+
+<h2>Recent unknown faces</h2>
+<section class="grid faces">
+{% for u in unknown %}
+  <div class="card face">
+    <a href="/events/{{ u.event_id }}"><img src="/media/unknown/{{ u.id }}" alt=""></a>
+    <form method="post" action="/faces/unknown/{{ u.id }}/enrol">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="name" list="known" placeholder="Name" required><button>Save</button>
+    </form>
+    <form method="post" action="/faces/unknown/{{ u.id }}/dismiss">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="link small">Dismiss</button></form>
+  </div>
+{% else %}<p class="muted">None.</p>{% endfor %}
+</section>
+{% endblock %}

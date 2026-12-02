@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Events · HomeWatch{% endblock %}
+{% block body %}
+<form class="filters card" method="get">
+  <select name="camera"><option value="">All cameras</option>
+    {% for c in cameras %}<option {{ 'selected' if args.camera == c.name }}>{{ c.name }}</option>{% endfor %}</select>
+  <select name="label"><option value="">Any object</option>
+    {% for l in labels %}<option {{ 'selected' if args.label == l }}>{{ l }}</option>{% endfor %}</select>
+  <select name="person"><option value="">Anyone</option>
+    {% for p in people %}<option {{ 'selected' if args.person == p }}>{{ p }}</option>{% endfor %}</select>
+  <input type="date" name="date" value="{{ args.date or '' }}">
+  <label class="check"><input type="checkbox" name="unknown" value="1" {{ 'checked' if args.unknown == '1' }}> Unknown faces</label>
+  <button>Search</button>
+</form>
+<section class="grid events">
+{% for ev in events %}{% include "_event_card.html" %}{% else %}<p class="muted">No matching events.</p>{% endfor %}
+</section>
+<div class="pager">
+  {% set q = args.to_dict() %}
+  {% if page > 1 %}{% set _ = q.update(page=page-1) %}<a href="?{{ q|urlencode }}">← Newer</a>{% endif %}
+  {% if events|length == 48 %}{% set _ = q.update(page=page+1) %}<a href="?{{ q|urlencode }}">Older →</a>{% endif %}
+</div>
+{% endblock %}

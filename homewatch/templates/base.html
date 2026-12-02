@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}HomeWatch{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% if session.user %}
+<header>
+  <a class="brand" href="/">● HomeWatch</a>
+  <nav>
+    <a href="/" class="{{ 'on' if request.path == '/' }}">Live</a>
+    <a href="/events" class="{{ 'on' if request.path.startswith('/events') }}">Events</a>
+    <a href="/faces" class="{{ 'on' if request.path.startswith('/faces') }}">Faces</a>
+    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">Log out</button></form>
+  </nav>
+</header>
+{% endif %}
+<main>
+{% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash">{{ m }}</div>{% endfor %}{% endwith %}
+{% block body %}{% endblock %}
+</main>
+</body>
+</html>

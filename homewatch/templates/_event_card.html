@@ -1,0 +1,11 @@
+<a class="ev card" href="/events/{{ ev.id }}">
+  {% if ev.snapshot %}<img loading="lazy" src="/media/snapshot/{{ ev.id }}" alt="">{% else %}<div class="noimg"></div>{% endif %}
+  <div class="meta">
+    <strong>{{ ev.camera }}</strong> <span class="muted">{{ ev.started|dt }} · {{ ev|dur }}</span>
+    <div class="tags">
+      {% for p in ev.people %}<span class="tag known">{{ p }}</span>{% endfor %}
+      {% if ev.unknown_faces %}<span class="tag unknown">{{ ev.unknown_faces }} unknown</span>{% endif %}
+      {% for l in ev.labels %}<span class="tag">{{ l }}</span>{% endfor %}
+    </div>
+  </div>
+</a>

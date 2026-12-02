@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="grid cams">
+{% for c in cameras if c.enabled %}
+  <div class="card cam">
+    <div class="camhead"><strong>{{ c.name }}</strong><span class="status {{ status.get(c.slug) }}">{{ status.get(c.slug) }}</span></div>
+    <img src="/stream/{{ c.slug }}" alt="{{ c.name }} live">
+  </div>
+{% else %}
+  <p>No cameras configured yet - add them to <code>config.yaml</code>.</p>
+{% endfor %}
+</section>
+<h2>Recent events <a class="small" href="/events">see all →</a></h2>
+<section class="grid events">
+{% for ev in events %}{% include "_event_card.html" %}{% else %}<p class="muted">Nothing yet.</p>{% endfor %}
+</section>
+{% endblock %}

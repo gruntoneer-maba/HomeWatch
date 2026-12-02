@@ -1,0 +1,55 @@
+# HomeWatch configuration. Copy to config.yaml and edit.
+# Any value can come from an environment variable: ${VAR} or ${VAR:-default}
+
+data_dir: data            # clips, snapshots, databases
+
+web:
+  port: 8080
+  username: admin
+  password: ${HOMEWATCH_PASSWORD}   # required, 8+ characters
+
+cameras:
+  # Find your camera's RTSP URL in its app/manual. Common patterns:
+  #   Reolink:   rtsp://user:pass@IP:554/h264Preview_01_sub
+  #   Hikvision: rtsp://user:pass@IP:554/Streaming/Channels/102
+  #   Dahua:     rtsp://user:pass@IP:554/cam/realmonitor?channel=1&subtype=1
+  #   Tapo:      rtsp://user:pass@IP:554/stream2
+  # Tip: use the camera's sub-stream (lower resolution) - detection is just as good and far cheaper.
+  - name: Front Door
+    url: rtsp://admin:${FRONT_CAM_PASSWORD}@192.168.1.50:554/h264Preview_01_sub
+    objects: [person, car, dog, cat]
+    min_confidence: 0.5
+    analysis_fps: 5
+    record_fps: 10
+    # Only count objects whose feet are inside this polygon (fractions of width/height).
+    # zone: [[0.0, 0.4], [1.0, 0.4], [1.0, 1.0], [0.0, 1.0]]
+
+  - name: Driveway
+    url: rtsp://admin:${DRIVEWAY_CAM_PASSWORD}@192.168.1.51:554/stream2
+    objects: [person, car, truck, motorcycle, bicycle]
+    face_recognition: false        # too far away for faces
+
+detection:
+  model_dir: models                # downloaded automatically on first start
+  face_match_threshold: 0.40       # raise (e.g. 0.45) if strangers get mislabelled
+  use_cuda: false                  # needs an OpenCV build with CUDA
+
+events:
+  pre_roll_seconds: 3
+  post_roll_seconds: 5
+  max_event_seconds: 120
+  retention_days: 14
+
+# Home Assistant via MQTT (auto-discovered - entities appear under Settings > Devices)
+mqtt:
+  enabled: true
+  host: 192.168.1.10               # your Home Assistant / Mosquitto broker
+  port: 1883
+  username: homewatch
+  password: ${MQTT_PASSWORD}
+  publish_snapshots: true
+
+# Alternative/extra: POST every event to a Home Assistant webhook
+webhook:
+  enabled: false
+  url: http://homeassistant.local:8123/api/webhook/homewatch

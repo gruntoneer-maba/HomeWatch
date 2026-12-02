@@ -1,1 +1,104 @@
 # HomeWatch
+
+Self-hosted CCTV for IP cameras with **object detection**, **face recognition**, recorded event clips, a web UI that works on your phone, and **Home Assistant** integration. Everything runs locally on your own machine: no cloud and no subscription.
+
+## Features
+
+- **Any RTSP camera** (Reolink, Hikvision, Dahua, Tapo, Amcrest, …) with auto-reconnect
+- **Object detection** (YOLOX) for people, cars, animals and any of the 80 COCO classes, with optional detection zones
+- **Face recognition** (YuNet + SFace). You enrol family members, and anyone else is flagged as **unknown**
+- **Motion-gated**, so the neural networks only run when something moves. A mini PC or Raspberry Pi 5 can handle several cameras
+- **Event clips** with pre-roll and post-roll, saved as H.264 MP4 that plays in any browser. Each event gets a snapshot
+- **Searchable history** by camera, object, person, date or "unknown faces only"
+- **One-tap enrolment**: name an unknown face from an event and that person is recognised from then on
+- **Home Assistant over MQTT** with auto-discovery: motion, person, unknown-face, last-person and last-object sensors, plus a snapshot camera per CCTV camera. Webhooks are also supported
+- Login-protected web UI with CSRF protection and automatic retention cleanup
+
+All models come from the [OpenCV model zoo](https://github.com/opencv/opencv_zoo) under the Apache-2.0 licence and are downloaded automatically. No PyTorch is needed.
+
+## Quick start (Docker, recommended)
+
+```bash
+git clone <this repo> homewatch && cd homewatch
+cp config.example.yaml config.yaml     # add your cameras
+cp .env.example .env                   # set passwords
+docker compose up -d --build
+```
+
+Then open `http://<server-ip>:8080`.
+
+## Quick start (Python)
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+sudo apt install ffmpeg               # needed for browser-playable clips
+cp config.example.yaml config.yaml
+export HOMEWATCH_PASSWORD='something-long'
+python -m homewatch -c config.yaml
+```
+
+## Setup tips
+
+1. **Use the camera's sub-stream** (for example 640×360). Detection works just as well on it and uses a fraction of the CPU.
+2. **Enrol faces.** Go to **Faces** and upload 3–5 clear photos per person. You can also name unknown faces straight from an event. More samples taken in different light improve accuracy.
+3. **Tune recognition.** If strangers get labelled as family, raise `face_match_threshold` (for example to 0.45). If family shows up as "unknown", add more photos.
+4. **Draw a zone** to ignore the pavement or road: `zone: [[x,y], ...]` in fractions of the frame. An object counts when its *feet* are inside the zone.
+5. **GPU:** set `use_cuda: true` if your OpenCV build has CUDA. Otherwise the CPU is fine for a few cameras.
+
+## Home Assistant
+
+Enable `mqtt:` in the config and point it at your Mosquitto broker (the Mosquitto add-on works). Each camera appears as a device with these entities:
+
+| Entity | Meaning |
+|---|---|
+| `binary_sensor.homewatch_<cam>_motion` | Motion in view |
+| `binary_sensor.homewatch_<cam>_person` | Person detected |
+| `binary_sensor.homewatch_<cam>_unknown_face` | Unrecognised face during the current event |
+| `sensor.homewatch_<cam>_last_person` | Name of the last recognised person |
+| `sensor.homewatch_<cam>_last_object` | Last detected object type |
+| `camera.homewatch_<cam>_snapshot` | Latest event snapshot |
+
+Full event JSON (`event_start`, `known_person`, `unknown_face`, `event_end`) is published to `homewatch/<cam>/event`.
+
+**Example automation:** send a phone alert with a picture when an unknown face is seen.
+
+```yaml
+automation:
+  - alias: Unknown person at the front door
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.homewatch_front_door_unknown_face
+        to: "on"
+    action:
+      - service: notify.mobile_app_your_phone
+        data:
+          message: "Unknown person at the front door"
+          data:
+            entity_id: camera.homewatch_front_door_snapshot
+```
+
+## Architecture
+
+```
+RTSP reader thread ─► motion gate ─► YOLOX objects ─► (person?) YuNet faces ─► SFace match
+        │                                   │                                    │
+   pre-roll buffer ──────────────► event (SQLite) ◄──────────── known / unknown ─┘
+        │                                   │
+   H.264 clip (ffmpeg)               Notifier ─► MQTT / webhook ─► Home Assistant
+                                            │
+                                   Flask web UI (live MJPEG, events, faces)
+```
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The tests use fake detectors, so they don't need the models.
+
+## Privacy and the law
+
+Face recognition is biometric processing. In Ireland and across the EU, a camera that only covers your own property generally falls under GDPR's household exemption. If a camera captures a public footpath, a road or a neighbour's property, data-protection obligations can apply. Angle cameras or use `zone:` to keep public areas out, put up signage, and see the [Data Protection Commission's guidance on domestic CCTV](https://www.dataprotection.ie). Only enrol people who have agreed to it.

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Event {{ ev.id }} · HomeWatch{% endblock %}
+{% block body %}
+<div class="card">
+  <h2>{{ ev.camera }} <span class="muted small">{{ ev.started|dt }} · {{ ev|dur }}</span></h2>
+  {% if ev.clip %}
+    <video controls playsinline preload="metadata" poster="/media/snapshot/{{ ev.id }}" src="/media/clip/{{ ev.id }}"></video>
+    <p><a href="/media/clip/{{ ev.id }}" download="event-{{ ev.id }}.mp4">Download clip</a></p>
+  {% elif ev.snapshot %}<img class="full" src="/media/snapshot/{{ ev.id }}" alt="">{% endif %}
+  <div class="tags">
+    {% for p in ev.people %}<span class="tag known">{{ p }}</span>{% endfor %}
+    {% for l in ev.labels %}<span class="tag">{{ l }}</span>{% endfor %}
+    <span class="muted small">peak confidence {{ '%.0f'|format(ev.max_confidence * 100) }}%</span>
+  </div>
+</div>
+{% if unknown %}
+<h2>Unknown faces in this event</h2>
+<p class="muted">Name someone to have them recognised in future.</p>
+<section class="grid faces">
+{% for u in unknown %}
+  <div class="card face">
+    <img src="/media/unknown/{{ u.id }}" alt="">
+    <form method="post" action="/faces/unknown/{{ u.id }}/enrol">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="name" list="known" placeholder="Name" required>
+      <button>Save</button>
+    </form>
+  </div>
+{% endfor %}
+</section>
+<datalist id="known">{% for p in known_people %}<option>{{ p }}</option>{% endfor %}</datalist>
+{% endif %}
+<form method="post" action="/events/{{ ev.id }}/delete" onsubmit="return confirm('Delete this event and its clip?')">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Delete event</button>
+</form>
+{% endblock %}
