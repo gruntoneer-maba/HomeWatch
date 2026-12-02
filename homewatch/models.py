@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import logging
-import urllib.request
 from pathlib import Path
+
+import requests
 
 from .config import DetectionConfig
 
@@ -30,11 +31,21 @@ def ensure_models(cfg: DetectionConfig) -> dict[str, Path]:
                 raise FileNotFoundError(f"Model {p} missing and no download URL known")
             log.info("Downloading %s ...", name)
             tmp = p.with_suffix(".part")
-            urllib.request.urlretrieve(url, tmp)
-            if tmp.stat().st_size < 10_000:  # got an error page instead of a model
-                tmp.unlink()
-                raise RuntimeError(f"Download of {name} failed - fetch it manually from {url}")
-            tmp.rename(p)
+            try:
+                with requests.get(url, stream=True, timeout=(10, 120), allow_redirects=True) as response:
+                    response.raise_for_status()
+                    if response.url.split(":", 1)[0].lower() != "https":
+                        raise RuntimeError("Model download redirected to a non-HTTPS URL")
+                    with tmp.open("wb") as output:
+                        for chunk in response.iter_content(chunk_size=1024 * 1024):
+                            if chunk:
+                                output.write(chunk)
+                if tmp.stat().st_size < 10_000:  # got an error page instead of a model
+                    raise RuntimeError(f"Download of {name} was unexpectedly small")
+                tmp.rename(p)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
         paths[key] = p
     return paths
 
