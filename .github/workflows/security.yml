@@ -47,12 +47,12 @@ jobs:
       - name: Audit Python dependencies
         run: pip-audit -r requirements.txt
       - name: Run Bandit
-        run: bandit -r . -x ./.git,./.venv,./venv -f json -o bandit-report.json
+        run: bandit -r . -x ./.git,./.venv,./venv -f txt
       - name: Upload Bandit report
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: bandit-report
-          path: bandit-report.json
+          path: bandit-report.txt
           if-no-files-found: ignore
           retention-days: 14
