@@ -5,6 +5,7 @@ Usage (from the repository root, with the GitHub CLI signed in):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -40,7 +41,19 @@ def fetch_ffmpeg(dest: Path, work: Path) -> None:
     print("ffmpeg:", name)
     work.mkdir(parents=True, exist_ok=True)
     subprocess.run(["gh", "release", "download", "latest", "-R", FFMPEG_REPO, "-p", name,
-                    "-D", str(work), "--clobber"], check=True)
+                    "-p", "checksums.sha256", "-D", str(work), "--clobber"], check=True)
+    # Check the download against the checksum list published with the same release.
+    expected = None
+    for line in (work / "checksums.sha256").read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == name:
+            expected = parts[0].lower()
+    if not expected:
+        sys.exit(f"{name} isn't listed in the release's checksums.sha256")
+    digest = hashlib.sha256((work / name).read_bytes()).hexdigest()
+    if digest != expected:
+        sys.exit(f"{name} doesn't match its published SHA-256 ({digest} != {expected})")
+    print(f"ffmpeg SHA-256 verified: {digest}")
     with zipfile.ZipFile(work / name) as z:
         z.extractall(work)
     top = work / name[:-4]

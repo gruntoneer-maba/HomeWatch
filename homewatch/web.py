@@ -1,8 +1,10 @@
 """Flask web UI: live view, event search, face management."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import secrets
+import threading
 import time
 from datetime import datetime
 from functools import wraps
@@ -16,6 +18,9 @@ from werkzeug.security import check_password_hash
 
 from .app import HomeWatch
 from .faces import Face
+from .throttle import LoginThrottle
+
+MAX_LIVE_STREAMS = 8  # each open live view holds one of the server's 16 worker threads
 
 
 def _secret(hw: HomeWatch) -> str:
@@ -35,11 +40,20 @@ def create_app(hw: HomeWatch) -> Flask:
                       MAX_CONTENT_LENGTH=20 * 1024 * 1024, PERMANENT_SESSION_LIFETIME=30 * 86400)
     data: Path = hw.cfg.data_path.resolve()
     cams = {c.slug: c for c in hw.cfg.cameras}
+    throttle = LoginThrottle()
+    streams = threading.BoundedSemaphore(MAX_LIVE_STREAMS)
+
+    def credential_tag() -> str:
+        """Changes whenever the username or password changes, which signs out existing sessions."""
+        material = "\0".join((hw.cfg.web.username, hw.cfg.web.password_hash or hw.cfg.web.password))
+        return hmac.new(app.secret_key.encode(), material.encode(), hashlib.sha256).hexdigest()[:32]
 
     # ----------------------------------------------------------------- auth + csrf
     def login_required(fn):
         @wraps(fn)
         def wrapper(*a, **kw):
+            if session.get("user") and not hmac.compare_digest(session.get("cred", ""), credential_tag()):
+                session.clear()  # signed in before the password was changed
             if not session.get("user"):
                 if request.path.startswith("/api/"):
                     return jsonify(error="unauthorised"), 401
@@ -53,6 +67,14 @@ def create_app(hw: HomeWatch) -> Flask:
             token = request.form.get("csrf") or request.headers.get("X-CSRF-Token")
             if not token or not hmac.compare_digest(token, session.get("csrf", "")):
                 abort(400, "Invalid CSRF token")
+
+    @app.after_request
+    def security_headers(resp):
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        return resp
 
     @app.context_processor
     def inject():
@@ -74,6 +96,11 @@ def create_app(hw: HomeWatch) -> Flask:
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if request.method == "POST":
+            addr = request.remote_addr or "?"
+            wait = throttle.retry_after(addr)
+            if wait:
+                flash(f"Too many wrong passwords. Try again in {int(wait) + 1} seconds.")
+                return render_template("login.html"), 429
             user_ok = hmac.compare_digest(request.form.get("username", ""), hw.cfg.web.username)
             given = request.form.get("password", "")
             if hw.cfg.web.password_hash:
@@ -81,13 +108,17 @@ def create_app(hw: HomeWatch) -> Flask:
             else:
                 pw_ok = hmac.compare_digest(given, hw.cfg.web.password)
             if user_ok and pw_ok:
+                throttle.succeeded(addr)
                 session.clear()
                 session.permanent = True
                 session["user"] = hw.cfg.web.username
+                session["cred"] = credential_tag()
                 nxt = request.args.get("next", "/")
                 return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
-            time.sleep(1)  # slow down guessing
-            flash("Wrong username or password")
+            if throttle.failed(addr):
+                flash("Too many wrong passwords. Please wait before trying again.")
+            else:
+                flash("Wrong username or password")
         return render_template("login.html")
 
     @app.post("/logout")
@@ -238,15 +269,20 @@ def create_app(hw: HomeWatch) -> Flask:
     @login_required
     def stream(slug):
         w = hw.workers.get(slug) or abort(404)
+        if not streams.acquire(blocking=False):
+            abort(503, "Too many live views open - close one and try again")
 
         def gen():
             last = None
-            while True:
-                jpg = w.live_jpeg()
-                if jpg is not None and jpg is not last:
-                    last = jpg
-                    yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
-                time.sleep(0.1)
+            try:
+                while True:
+                    jpg = w.live_jpeg()
+                    if jpg is not None and jpg is not last:
+                        last = jpg
+                        yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+                    time.sleep(0.1)
+            finally:  # runs when the viewer disconnects
+                streams.release()
 
         return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
@@ -263,7 +299,7 @@ def create_app(hw: HomeWatch) -> Flask:
         a = request.args
         return jsonify(hw.store.search(camera=a.get("camera"), label=a.get("label"),
                                        person=a.get("person"), unknown_only=a.get("unknown") == "1",
-                                       limit=min(200, a.get("limit", 50, type=int))))
+                                       limit=max(1, min(200, a.get("limit", 50, type=int)))))
 
     return app
 
