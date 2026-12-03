@@ -1,17 +1,23 @@
 {% extends "base.html" %}
 {% block body %}
+{% set live = cameras | selectattr("enabled") | list %}
+{# Continuous video for a few cameras; above that, pictures refreshed every second so any number
+   of cameras and viewers fit in the server's live-video slots. Click a camera for full live video. #}
+{% set mode = "stream" if live|length <= max_stream_tiles else "poll" %}
 <section class="grid cams">
-{% for c in cameras if c.enabled %}
-  <div class="card cam">
+{% for c in live %}
+  <a class="card cam" href="/camera/{{ c.slug }}">
     <div class="camhead"><strong>{{ c.name }}</strong><span class="status {{ status.get(c.slug) }}">{{ status.get(c.slug) }}</span></div>
-    <img src="/stream/{{ c.slug }}" alt="{{ c.name }} live">
-  </div>
+    <img data-live="{{ mode }}" data-slug="{{ c.slug }}" alt="{{ c.name }} live">
+  </a>
 {% else %}
   <p>No cameras yet. <a href="/cameras/find">Find the cameras on your network →</a></p>
 {% endfor %}
 </section>
+{% if mode == "poll" %}<p class="muted small">Pictures refresh every second. Click a camera for smooth live video.</p>{% endif %}
 <h2>Recent events <a class="small" href="/events">see all →</a></h2>
 <section class="grid events">
 {% for ev in events %}{% include "_event_card.html" %}{% else %}<p class="muted">Nothing yet.</p>{% endfor %}
 </section>
+<script src="{{ url_for('static', filename='live.js') }}"></script>
 {% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ cam.name }} · HomeWatch{% endblock %}
+{% block body %}
+<div class="card cam camfull">
+  <div class="camhead"><strong>{{ cam.name }}</strong><span class="status {{ status }}">{{ status }}</span></div>
+  <img class="full" data-live="stream" data-slug="{{ cam.slug }}" alt="{{ cam.name }} live">
+  <p class="livenote muted small" hidden>All live-video slots are in use (they're shared by everyone watching),
+    so this shows a picture every second instead. Close another live view to get smooth video back.</p>
+</div>
+<h2>Recent events from {{ cam.name }} <a class="small" href="/events?camera={{ cam.name|urlencode }}">see all →</a></h2>
+<section class="grid events">
+{% for ev in events %}{% include "_event_card.html" %}{% else %}<p class="muted">Nothing yet.</p>{% endfor %}
+</section>
+<script src="{{ url_for('static', filename='live.js') }}"></script>
+{% endblock %}
