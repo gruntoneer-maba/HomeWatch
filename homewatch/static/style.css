@@ -41,3 +41,6 @@ form.card input[type=file]{max-width:100%}
 .streamrow{margin:8px 0 0;background:var(--bg)}.streamrow code{word-break:break-all}.streamrow .filters{margin-top:6px}
 .streamrow img{margin-top:8px;max-width:640px}
 details.card summary{cursor:pointer;color:var(--muted)}
+a.cam{display:block;color:var(--text)}a.cam:hover{border-color:var(--accent)}
+.cam img{min-height:120px}.cam img.waiting{opacity:.5}
+.camfull img{max-height:80vh;object-fit:contain}

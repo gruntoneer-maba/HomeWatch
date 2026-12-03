@@ -25,6 +25,9 @@ from .faces import Face
 from .throttle import LoginThrottle
 
 MAX_LIVE_STREAMS = 8  # each open live view holds one of the server's 16 worker threads
+# The Live page uses continuous video only up to this many cameras (so two people watching
+# still fit in MAX_LIVE_STREAMS); with more it shows pictures refreshed every second.
+MAX_STREAM_TILES = 4
 
 
 def _secret(hw: HomeWatch) -> str:
@@ -136,7 +139,16 @@ def create_app(hw: HomeWatch) -> Flask:
     @login_required
     def dashboard():
         status = {s: w.status for s, w in hw.workers.items()}
-        return render_template("dashboard.html", status=status, events=hw.store.search(limit=12))
+        return render_template("dashboard.html", status=status, events=hw.store.search(limit=12),
+                               max_stream_tiles=MAX_STREAM_TILES)
+
+    @app.get("/camera/<slug>")
+    @login_required
+    def camera_page(slug):
+        cam = next((c for c in hw.cfg.cameras if c.slug == slug), None) or abort(404)
+        w = hw.workers.get(slug)
+        return render_template("camera.html", cam=cam, status=w.status if w else "disabled",
+                               events=hw.store.search(camera=cam.name, limit=12))
 
     @app.get("/events")
     @login_required

@@ -72,6 +72,22 @@ Limits, so this can't be misused:
 
 Some cameras need ONVIF or RTSP switched on in their own app first. Reolink and Tapo cameras, for example, often have it off by default.
 
+## How many cameras?
+
+There's no fixed limit. What matters is the CPU and RAM, and above all the stream resolution, so use each camera's **sub-stream** (640×360 to 720p).
+
+| | Example hardware | Cameras (sub-streams, rough guide) |
+|---|---|---|
+| Minimum | Raspberry Pi 5 (8 GB), Docker | 2–3 |
+| Entry | Intel N100 mini PC, 8 GB RAM | 4–6 |
+| Recommended | Intel Core i5 (8th gen+) or Ryzen 5, 16 GB RAM, SSD | 8–12 |
+| Larger | The same with an NVIDIA GPU (needs OpenCV built with CUDA; not in the Windows installer) | 16+ |
+
+- Every stream is decoded all the time. Object detection only runs while there's motion, and drops frames rather than falling behind.
+- The 3-second pre-roll is kept in RAM, uncompressed: about 20 MB per camera on a sub-stream, about 190 MB at 1080p.
+- Clips are only saved for events. Allow roughly 3–5 MB per minute of events on a sub-stream, or 15–20 MB at 1080p, kept for 14 days by default.
+- The Live page shows smooth video for up to 4 cameras. With more, the tiles refresh once a second, and clicking a camera opens full live video. At most 8 live videos run at once, shared between everyone watching. Beyond that, a camera page falls back to a picture every second.
+
 ## Home Assistant
 
 Enable `mqtt:` in the config and point it at your Mosquitto broker (the Mosquitto add-on works). Each camera appears as a device with these entities:
