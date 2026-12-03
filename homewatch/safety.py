@@ -41,14 +41,7 @@ def storage_roots(extra: list[str] | None = None) -> list[str]:
         roots |= {"/home", "/srv", "/mnt", "/media", "/opt", "/data", "/var/lib", "/app"}
     roots.add(str(Path.home()))
     roots |= set(extra or [])
-    out = set()
-    for r in roots:
-        if r:
-            p = os.path.realpath(r)
-            if os.name == "nt" and len(p) > 1 and p[1] == ":":
-                p = p[0].upper() + p[1:]
-            out.add(p)
-    return sorted(out)
+    return sorted({os.path.realpath(r) for r in roots if r})
 
 
 def safe_folder(raw: str, extra_roots: list[str] | None = None) -> tuple[str, str]:
@@ -64,14 +57,22 @@ def safe_folder(raw: str, extra_roots: list[str] | None = None) -> tuple[str, st
     expanded = os.path.expanduser(raw)
     if not os.path.isabs(expanded):
         return f"Use a full folder path, for example {example}.", ""
-    real = os.path.realpath(os.path.normpath(expanded))
-    if os.name == "nt" and len(real) > 1 and real[1] == ":":
-        real = real[0].upper() + real[1:]
-    for root in storage_roots(extra_roots):
-        prefix = root.rstrip("\\/") + os.sep
-        if real.startswith(prefix) or real + os.sep == prefix:
+    real = os.path.normpath(os.path.realpath(expanded))
+    for prefix in _prefixes(storage_roots(extra_roots)):
+        if real.startswith(prefix):
             return _check_and_create(real, example)
     return f"Choose a folder on a data drive or in your user folder, for example {example}.", ""
+
+
+def _prefixes(roots: list[str]) -> list[str]:
+    """'D:\\' style prefixes; on Windows both drive-letter cases, as typed paths keep their case."""
+    out = []
+    for root in roots:
+        p = root.rstrip("\\/") + os.sep
+        out.append(p)
+        if os.name == "nt" and len(p) > 1 and p[1] == ":":
+            out += [p[0].lower() + p[1:], p[0].upper() + p[1:]]
+    return out
 
 
 def _check_and_create(real: str, example: str) -> tuple[str, str]:

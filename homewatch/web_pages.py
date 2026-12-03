@@ -22,6 +22,21 @@ def _midnight(ts: float | None = None) -> float:
     return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
+def day_bounds(text: str | None) -> tuple[datetime, float, float]:
+    """(day, start, end) for a YYYY-MM-DD day in local time; today if missing or out of range.
+
+    Windows can't convert dates near or before 1970 to timestamps, so far-away dates count as invalid."""
+    try:
+        d = datetime.strptime(text or "", "%Y-%m-%d")
+        if not 2000 <= d.year <= 2100:
+            raise ValueError(text)
+        start = d.replace(hour=0, minute=0, second=0, microsecond=0)
+        return start, start.timestamp(), (start + timedelta(days=1)).timestamp()
+    except (ValueError, OSError, OverflowError):
+        start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        return start, start.timestamp(), (start + timedelta(days=1)).timestamp()
+
+
 def _event_json(ev: dict, fmt) -> dict:
     return {"id": ev["id"], "camera": ev["camera"], "start": ev["started"], "end": ev.get("ended"),
             "category": category(ev["labels"]), "labels": ev["labels"], "people": ev["people"],
@@ -117,11 +132,7 @@ def register_pages(app, hw, h):
     @app.get("/timeline")
     @login_required
     def timeline():
-        day = request.args.get("date") or datetime.now().strftime("%Y-%m-%d")
-        try:
-            d = datetime.strptime(day, "%Y-%m-%d")
-        except ValueError:
-            d = datetime.now()
+        d, _s, _e = day_bounds(request.args.get("date"))
         return render_template("timeline.html", page_title="Timeline", day=d.strftime("%Y-%m-%d"),
                                prev_day=(d - timedelta(days=1)).strftime("%Y-%m-%d"),
                                next_day=(d + timedelta(days=1)).strftime("%Y-%m-%d"),
@@ -131,13 +142,7 @@ def register_pages(app, hw, h):
     @app.get("/api/timeline")
     @login_required
     def api_timeline():
-        try:
-            d = datetime.strptime(request.args.get("date", ""), "%Y-%m-%d")
-        except ValueError:
-            d = datetime.now()
-        start = d.replace(hour=0, minute=0, second=0, microsecond=0)
-        end = start + timedelta(days=1)
-        s, e = start.timestamp(), end.timestamp()
+        _d, s, e = day_bounds(request.args.get("date"))
         cams = request.args.getlist("camera") or None
         evs = hw.store.timeline(s, e, cams)
         names = [c.name for c in hw.cfg.cameras]

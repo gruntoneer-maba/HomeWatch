@@ -515,8 +515,9 @@ def _date(s: str | None) -> float | None:
     if not s:
         return None
     try:
-        return datetime.strptime(s, "%Y-%m-%d").timestamp()
-    except ValueError:
+        d = datetime.strptime(s, "%Y-%m-%d")
+        return d.timestamp() if 2000 <= d.year <= 2100 else None
+    except (ValueError, OSError, OverflowError):  # Windows can't convert dates near 1970
         return None
 
 

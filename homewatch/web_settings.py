@@ -346,12 +346,13 @@ def register_settings(app, hw, h):
                     reason = "folders"
                     hw.pending_moves.clear()
                     if move:
-                        new_data = Path(data_dir)
-                        new_clips = Path(rec_dir) if rec_dir else new_data / "clips"
-                        if new_clips.resolve() != cfg.clips_path.resolve():
-                            hw.pending_moves.append((cfg.clips_path, new_clips))
-                        if new_data.resolve() != cfg.data_path.resolve():
-                            hw.pending_moves.append((cfg.data_path, new_data))
+                        # data_dir and rec_dir were checked and normalised by safe_folder above
+                        new_clips = rec_dir or os.path.join(data_dir, "clips")
+                        same = lambda a, b: os.path.normcase(a) == os.path.normcase(os.path.realpath(b))  # noqa: E731
+                        if not same(new_clips, cfg.clips_path):
+                            hw.pending_moves.append((cfg.clips_path, Path(new_clips)))
+                        if not same(data_dir, cfg.data_path):
+                            hw.pending_moves.append((cfg.data_path, Path(data_dir)))
             for w in hw.workers.values():
                 w.preroll.frames = type(w.preroll.frames)(maxlen=max(1, int(cfg.events.pre_roll_seconds * w.cam.record_fps)))
             hw._storage_cache = None

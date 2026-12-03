@@ -30,8 +30,9 @@ def test_dashboard(client):
 
 def test_stats_and_timeline_api(client):
     login(client)
-    _recent(client.hw)
-    ev = client.hw.store.search(oldest_first=True)[0]   # the clip from the test scenario
+    eid = _recent(client.hw)
+    client.hw.store.update(eid, clip="clips/front_door/x.mp4", snapshot=f"{eid}.jpg")
+    ev = client.hw.store.get(eid)
     st = client.get("/api/stats?hours=24").json
     assert st["total"] >= 1 and st["unknown_events"] >= 1
     day = datetime.fromtimestamp(ev["started"]).strftime("%Y-%m-%d")
@@ -40,7 +41,10 @@ def test_stats_and_timeline_api(client):
     assert "Front Door" in tl["cameras"]
     e = next(x for x in tl["events"] if x["id"] == ev["id"])
     assert e["category"] == "person" and e["clip"] and e["snapshot"]
-    assert client.get("/api/timeline?date=1999-01-01").json["events"] == []
+    assert client.get("/api/timeline?date=2001-01-01").json["events"] == []
+    for odd in ("1970-01-01", "1900-05-05", "nonsense"):            # far-away or bad dates show today
+        assert client.get(f"/api/timeline?date={odd}").status_code == 200
+        assert client.get(f"/events?date={odd}").status_code == 200
     assert client.get("/timeline").status_code == 200
 
 

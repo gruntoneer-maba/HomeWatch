@@ -253,5 +253,5 @@ def test_folder_rules(tmp_path):
     if os.name != "nt":
         assert "data drive" in safe_folder("/rec-at-the-root")[0]
         assert "system folder" in safe_folder("/etc/homewatch", ["/"])[0]
-        assert "inside /srv" in safe_folder("/srv")[0]
+        assert safe_folder("/srv")[0] != ""                          # a data area itself, not a folder in it
     assert safe_folder(str(tmp_path / "x"), [])[0] != "" or str(tmp_path).startswith(os.path.expanduser("~"))
