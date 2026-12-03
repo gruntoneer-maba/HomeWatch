@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
 import threading
 import time
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
@@ -16,7 +18,9 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect, render_temp
                    send_file, session, url_for)
 from werkzeug.security import check_password_hash
 
+from . import discovery
 from .app import HomeWatch
+from .config import DEFAULT_OBJECTS, CameraConfig, append_camera
 from .faces import Face
 from .throttle import LoginThrottle
 
@@ -42,6 +46,7 @@ def create_app(hw: HomeWatch) -> Flask:
     cams = {c.slug: c for c in hw.cfg.cameras}
     throttle = LoginThrottle()
     streams = threading.BoundedSemaphore(MAX_LIVE_STREAMS)
+    scanning = threading.Lock()  # one network scan at a time
 
     def credential_tag() -> str:
         """Changes whenever the username or password changes, which signs out existing sessions."""
@@ -285,6 +290,117 @@ def create_app(hw: HomeWatch) -> Flask:
                 streams.release()
 
         return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame")
+
+    # ----------------------------------------------------------------- camera discovery
+    def _json() -> dict:
+        body = request.get_json(silent=True)
+        return body if isinstance(body, dict) else {}
+
+    def _bad(msg: str, code: int = 400):
+        return jsonify(error=msg), code
+
+    def _rtsp_url_problem(url: str) -> str:
+        if not url.lower().startswith("rtsp://"):
+            return "The address must start with rtsp://"
+        return discovery.host_problem(urlsplit(url).hostname or "")
+
+    @app.get("/cameras/find")
+    @login_required
+    def find_cameras():
+        subnets = discovery.local_subnets()
+        return render_template("find.html", subnet=subnets[0] if subnets else "192.168.1.0/24",
+                               config_file=hw.cfg.source)
+
+    @app.post("/api/discover")
+    @login_required
+    def api_discover():
+        subnet = str(_json().get("subnet", "")).strip()
+        problem = discovery.network_problem(subnet) if subnet else ""
+        if problem:
+            return _bad(problem)
+        if not scanning.acquire(blocking=False):
+            return _bad("A scan is already running - wait for it to finish.", 409)
+        try:
+            found: dict[str, dict] = {}
+            for d in discovery.ws_discover(timeout=3):
+                found[d["ip"]] = {**d, "onvif": bool(d["xaddrs"]), "rtsp_ports": [], "http_ports": []}
+            for d in (discovery.scan_subnet(subnet) if subnet else []):
+                entry = found.setdefault(d["ip"], {"ip": d["ip"], "xaddrs": [], "onvif": False})
+                entry["rtsp_ports"], entry["http_ports"] = d["rtsp_ports"], d["http_ports"]
+            configured = {urlsplit(c.url).hostname for c in hw.cfg.cameras}
+            for entry in found.values():
+                entry["configured"] = entry["ip"] in configured
+            return jsonify(cameras=sorted(found.values(), key=lambda d: ipaddress.ip_address(d["ip"])))
+        finally:
+            scanning.release()
+
+    @app.post("/api/discover/streams")
+    @login_required
+    def api_discover_streams():
+        b = _json()
+        ip, user, password = str(b.get("ip", "")), str(b.get("user", "")), str(b.get("password", ""))
+        xaddr = str(b.get("xaddr", ""))
+        problem = discovery.host_problem(ip)
+        if problem:
+            return _bad(problem)
+        try:
+            port = int(b.get("rtsp_port") or 554)
+        except (TypeError, ValueError):
+            port = 0
+        if not 1 <= port <= 65535:
+            return _bad("The RTSP port must be a number from 1 to 65535.")
+        result = {"found": [], "error": "", "method": ""}
+        if xaddr:
+            result = {**discovery.onvif_streams(xaddr, user, password), "method": "ONVIF"}
+        if not result["found"]:
+            onvif_error = result["error"]
+            result = {**discovery.find_rtsp_paths(ip, port, user, password), "method": "RTSP paths"}
+            if onvif_error and not result["found"]:
+                result["error"] = f"{onvif_error} {result['error']}".strip()
+        return jsonify(result)
+
+    @app.post("/api/discover/preview")
+    @login_required
+    def api_discover_preview():
+        url = str(_json().get("url", ""))
+        problem = _rtsp_url_problem(url)
+        if problem:
+            return _bad(problem)
+        try:
+            jpg = discovery.grab_frame_jpeg(url)
+        except Exception:  # noqa: BLE001 - details go to the log, not the browser
+            app.logger.warning("Test picture failed", exc_info=True)
+            jpg = None
+        if not jpg:
+            return _bad("Couldn't get a picture from this address.", 422)
+        return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/cameras/add")
+    @login_required
+    def add_camera():
+        b = _json()
+        name, url = str(b.get("name", "")).strip(), str(b.get("url", "")).strip()
+        if not name or len(name) > 60:
+            return _bad("Give the camera a name (up to 60 characters).")
+        problem = _rtsp_url_problem(url)
+        if problem:
+            return _bad(problem)
+        cam = CameraConfig(name=name, url=url, objects=list(DEFAULT_OBJECTS),
+                           face_recognition=bool(b.get("face_recognition", True)))
+        if any(c.slug == cam.slug for c in hw.cfg.cameras):
+            return _bad(f"There's already a camera called {name!r}.")
+        saved = False
+        if hw.cfg.source:
+            try:
+                append_camera(hw.cfg.source, cam)
+                saved = True
+            except Exception:  # noqa: BLE001 - still start it; the page says it won't survive a restart
+                app.logger.warning("Couldn't save the new camera to %s", hw.cfg.source, exc_info=True)
+        try:
+            hw.add_camera(cam)
+        except ValueError:
+            return _bad(f"There's already a camera called {name!r}.")
+        return jsonify(ok=True, slug=cam.slug, saved=saved)
 
     # ----------------------------------------------------------------- JSON API
     @app.get("/api/status")

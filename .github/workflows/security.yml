@@ -27,6 +27,11 @@ jobs:
         with:
           languages: python
           queries: security-extended
+          # The tests run fake cameras that must speak the cameras' own (weak) login
+          # hashes; scanning them only produces noise. The app code is fully scanned.
+          config: |
+            paths-ignore:
+              - tests
       - name: Analyze
         uses: github/codeql-action/analyze@v3
 

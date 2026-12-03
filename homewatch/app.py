@@ -33,12 +33,32 @@ class HomeWatch:
         self.store = EventStore(data / "homewatch.db")
         self.facedb = FaceDB(data / "faces.db", data / "known_faces", cfg.detection.face_match_threshold)
         self.notifier = Notifier(cfg.mqtt, cfg.webhook, cfg.cameras)
+        self.source_factory = source_factory
+        self._cam_lock = threading.Lock()
         self.workers: dict[str, CameraWorker] = {}
         for cam in cfg.cameras:
             if cam.enabled:
                 self.workers[cam.slug] = CameraWorker(cam, cfg, detector, face_engine, self.facedb,
                                                       self.store, self.notifier, source_factory)
         self._stop = threading.Event()
+
+    def add_camera(self, cam) -> None:
+        """Start a newly added camera without restarting HomeWatch."""
+        with self._cam_lock:
+            if any(c.slug == cam.slug for c in self.cfg.cameras):
+                raise ValueError(f"There's already a camera called {cam.name!r}")
+            self.cfg.cameras.append(cam)
+            if cam.enabled:
+                w = CameraWorker(cam, self.cfg, self.detector, self.face_engine, self.facedb,
+                                 self.store, self.notifier, self.source_factory)
+                self.workers[cam.slug] = w
+                w.start()
+        mqtt = getattr(self.notifier, "mqtt", None)
+        if mqtt is not None:
+            try:
+                mqtt._discovery(cam)  # Home Assistant entities for the new camera
+            except Exception:  # noqa: BLE001 - HA entities also appear on the next reconnect
+                log.warning("Couldn't announce %s to Home Assistant yet", cam.name)
 
     def start(self):
         for w in self.workers.values():

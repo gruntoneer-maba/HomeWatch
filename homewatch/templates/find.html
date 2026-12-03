@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Add camera · HomeWatch{% endblock %}
+{% block body %}
+<div class="card">
+  <h2>Find cameras on your network</h2>
+  <p class="muted">HomeWatch asks ONVIF cameras to announce themselves, and can also scan your home network for
+    devices with a video (RTSP) port open. It only looks at private home addresses and never guesses passwords.</p>
+  <div class="filters">
+    <label class="check"><input type="checkbox" id="doscan" checked> Also scan</label>
+    <input id="subnet" value="{{ subnet }}" size="18" aria-label="Network to scan, e.g. 192.168.1.0/24">
+    <button id="scan">Find cameras</button>
+    <span id="scanstate" class="muted" aria-live="polite"></span>
+  </div>
+</div>
+
+<section id="results"></section>
+
+<details class="card">
+  <summary>Know the address already? Enter it by hand</summary>
+  <div class="filters" style="margin-top:8px">
+    <input id="manual-ip" placeholder="Camera IP, e.g. 192.168.1.50" size="22">
+    <input id="manual-port" placeholder="RTSP port" value="554" size="6">
+    <button id="manual-go">Look up</button>
+  </div>
+</details>
+
+<template id="cam-card">
+  <div class="card camfind">
+    <div class="camhead"><strong class="title"></strong><span class="status"></span></div>
+    <div class="muted small info"></div>
+    <div class="filters camlogin">
+      <input class="user" placeholder="Camera username" autocomplete="off" size="14">
+      <input class="pass" type="password" placeholder="Camera password" autocomplete="new-password" size="14">
+      <button class="find">Find video address</button>
+    </div>
+    <div class="msg muted small" aria-live="polite"></div>
+    <div class="streams"></div>
+  </div>
+</template>
+
+<script>
+(() => {
+  const csrf = {{ csrf|tojson }};
+  const $ = (sel, el = document) => el.querySelector(sel);
+  const post = (url, body) => fetch(url, {method: "POST", headers: {"Content-Type": "application/json",
+                                    "X-CSRF-Token": csrf}, body: JSON.stringify(body)});
+  const hidePass = (url) => url.replace(/\/\/([^:@/]*):[^@/]*@/, "//$1:••••@");
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
+                                   if (text !== undefined) e.textContent = text; return e; };
+
+  function card(cam) {
+    const node = $("#cam-card").content.firstElementChild.cloneNode(true);
+    $(".title", node).textContent = cam.name || cam.hardware || cam.ip;
+    $(".status", node).textContent = cam.configured ? "already added" : (cam.onvif ? "ONVIF" : "RTSP");
+    const bits = [cam.ip];
+    if (cam.hardware && cam.hardware !== cam.name) bits.push(cam.hardware);
+    if (cam.rtsp_ports && cam.rtsp_ports.length) bits.push("RTSP port " + cam.rtsp_ports.join(", "));
+    $(".info", node).textContent = bits.join(" · ");
+    $(".find", node).addEventListener("click", () => findStreams(node, cam));
+    return node;
+  }
+
+  async function findStreams(node, cam) {
+    const msg = $(".msg", node), list = $(".streams", node);
+    msg.textContent = "Asking the camera…"; list.replaceChildren();
+    const r = await post("/api/discover/streams", {ip: cam.ip, xaddr: (cam.xaddrs || [])[0] || "",
+      rtsp_port: (cam.rtsp_ports || [])[0] || 554, user: $(".user", node).value, password: $(".pass", node).value});
+    const data = await r.json().catch(() => ({error: "Unexpected answer from HomeWatch."}));
+    if (!r.ok) { msg.textContent = data.error; return; }
+    msg.textContent = data.found.length ? `Found ${data.found.length} stream(s) using ${data.method}.`
+                                        : (data.error || "No video address found.");
+    for (const s of data.found) list.append(streamRow(cam, s));
+  }
+
+  function streamRow(cam, s) {
+    const row = el("div", "card streamrow");
+    const label = s.profile ? `${s.profile}${s.width ? ` (${s.width}×${s.height})` : ""}` : s.maker;
+    row.append(el("strong", "", label + " "), el("code", "small", hidePass(s.url)));
+    const img = el("img", "full"); img.hidden = true; img.alt = "Test picture";
+    const out = el("div", "muted small");
+    const test = el("button", "", "Test");
+    const name = el("input"); name.placeholder = "Name, e.g. Front Door"; name.value = cam.name || "";
+    const add = el("button", "", "Add camera");
+    test.addEventListener("click", async () => {
+      out.textContent = "Getting a picture…";
+      const r = await post("/api/discover/preview", {url: s.url});
+      if (r.ok) { img.src = URL.createObjectURL(await r.blob()); img.hidden = false; out.textContent = ""; }
+      else out.textContent = (await r.json().catch(() => ({}))).error || "No picture.";
+    });
+    add.addEventListener("click", async () => {
+      out.textContent = "Adding…";
+      const r = await post("/cameras/add", {name: name.value, url: s.url});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { out.textContent = d.error || "Couldn't add it."; return; }
+      out.textContent = d.saved ? "Added and saved. It's live on the Live page now."
+                                : "Added for now, but it couldn't be saved to the settings file (details are in " +
+                                  "homewatch.log), so add it there too or it will be gone after a restart.";
+      add.disabled = true;
+    });
+    const bar = el("div", "filters"); bar.append(test, name, add);
+    row.append(bar, out, img);
+    return row;
+  }
+
+  $("#scan").addEventListener("click", async () => {
+    const btn = $("#scan"), state = $("#scanstate"), results = $("#results");
+    btn.disabled = true; results.replaceChildren();
+    state.textContent = $("#doscan").checked ? "Searching… (a network scan takes up to a minute)" : "Searching…";
+    try {
+      const r = await post("/api/discover", {subnet: $("#doscan").checked ? $("#subnet").value : ""});
+      const data = await r.json().catch(() => ({error: "Unexpected answer from HomeWatch."}));
+      if (!r.ok) { state.textContent = data.error; return; }
+      state.textContent = data.cameras.length ? `Found ${data.cameras.length} device(s).`
+        : "Nothing found. Check the camera is powered and on the same network, or enter it by hand below.";
+      for (const cam of data.cameras) results.append(card(cam));
+    } finally { btn.disabled = false; }
+  });
+
+  $("#manual-go").addEventListener("click", () => {
+    const ip = $("#manual-ip").value.trim();
+    if (!ip) return;
+    const cam = {ip, rtsp_ports: [parseInt($("#manual-port").value, 10) || 554], xaddrs: [`http://${ip}/onvif/device_service`]};
+    $("#results").prepend(card(cam));
+  });
+})();
+</script>
+{% endblock %}

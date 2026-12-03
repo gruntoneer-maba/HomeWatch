@@ -94,6 +94,7 @@ class Config:
     mqtt: MqttConfig = field(default_factory=MqttConfig)
     webhook: WebhookConfig = field(default_factory=WebhookConfig)
     web: WebConfig = field(default_factory=WebConfig)
+    source: str = ""  # path of the YAML file this was loaded from (not a YAML option)
 
     @property
     def data_path(self) -> Path:
@@ -134,6 +135,7 @@ def load_config(path: str | os.PathLike) -> Config:
         mqtt=_build(MqttConfig, raw.pop("mqtt", None)),
         webhook=_build(WebhookConfig, raw.pop("webhook", None)),
         web=_build(WebConfig, raw.pop("web", None)),
+        source=str(path),
     )
     if raw:
         raise ValueError(f"Unknown top-level option(s): {', '.join(sorted(raw))}")
@@ -141,3 +143,51 @@ def load_config(path: str | os.PathLike) -> Config:
     if len(slugs) != len(set(slugs)):
         raise ValueError("Camera names must be unique")
     return cfg
+
+
+def _yaml_str(value: str) -> str:
+    import json
+
+    return json.dumps(value)  # a JSON string is a valid YAML double-quoted string
+
+
+def append_camera(path: str | os.PathLike, cam: CameraConfig) -> None:
+    """Add a camera to the `cameras:` list of a config file, keeping its comments.
+
+    The new file is checked with load_config before it replaces the old one.
+    """
+    path = Path(path)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    entry = [f"- name: {_yaml_str(cam.name)}", f"  url: {_yaml_str(cam.url)}",
+             f"  objects: [{', '.join(cam.objects)}]"]
+    if not cam.face_recognition:
+        entry.append("  face_recognition: false")
+    at = next((i for i, l in enumerate(lines) if re.match(r"^cameras\s*:", l)), None)
+    if at is None:
+        lines += ["", "cameras:"] + ["  " + e for e in entry]
+    elif re.match(r"^cameras\s*:\s*\[\s*\]\s*(#.*)?$", lines[at]):
+        lines[at:at + 1] = ["cameras:"] + ["  " + e for e in entry]
+    else:
+        # Match the indentation of the existing list items, and add after the last one.
+        indent, last = "  ", at
+        for i in range(at + 1, len(lines)):
+            line = lines[i]
+            if line.strip() and not line[0].isspace() and not line.lstrip().startswith("#"):
+                break  # next top-level key
+            m = re.match(r"^(\s*)- ", line)
+            if m and not line.lstrip().startswith("#"):
+                indent = m.group(1)
+            if line.strip() and not line.lstrip().startswith("#"):
+                last = i
+        lines[last + 1:last + 1] = [indent + e for e in entry]
+    text = "\n".join(lines) + "\n"
+    tmp = path.with_suffix(".check.yaml")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        cfg = load_config(tmp)
+        if not any(c.slug == cam.slug for c in cfg.cameras):
+            raise ValueError("The camera didn't end up in the settings file")
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+    tmp.replace(path)

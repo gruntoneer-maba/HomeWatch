@@ -36,3 +36,8 @@ form.card input[type=file]{max-width:100%}
 .flash{background:#1e3a8a;border-radius:8px;padding:8px 12px;margin-bottom:12px}
 .login{max-width:340px;margin:12vh auto;display:flex;flex-direction:column;gap:12px}.login label{display:flex;flex-direction:column;gap:4px;color:var(--muted)}
 .pager{display:flex;justify-content:space-between;margin:16px 0}
+[hidden]{display:none!important}
+.camfind .camlogin{margin-top:8px}.camfind .msg{margin-top:6px}
+.streamrow{margin:8px 0 0;background:var(--bg)}.streamrow code{word-break:break-all}.streamrow .filters{margin-top:6px}
+.streamrow img{margin-top:8px;max-width:640px}
+details.card summary{cursor:pointer;color:var(--muted)}

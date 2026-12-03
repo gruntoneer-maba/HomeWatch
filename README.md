@@ -57,6 +57,21 @@ python -m homewatch -c config.yaml
 4. **Draw a zone** to ignore the pavement or road: `zone: [[x,y], ...]` in fractions of the frame. An object counts when its *feet* are inside the zone.
 5. **GPU:** set `use_cuda: true` if your OpenCV build has CUDA. Otherwise the CPU is fine for a few cameras.
 
+## Finding and adding cameras
+
+Open **Add camera** in the web page:
+
+1. **Find cameras** asks ONVIF cameras on your network to announce themselves (WS-Discovery). With **Also scan** ticked, it also scans your home subnet (for example `192.168.1.0/24`) for devices with an RTSP port (554, 8554 or 10554) open.
+2. Type the camera's own username and password and choose **Find video address**. For ONVIF cameras HomeWatch asks the camera for its exact stream addresses. For other cameras it tries the usual addresses for Hikvision, Dahua/Amcrest, Reolink, Tapo, Uniview, Axis, Foscam, Hanwha and generic models.
+3. **Test** shows a picture from the stream, and **Add camera** saves it to your settings and starts it straight away, with no restart needed.
+
+Limits, so this can't be misused:
+- It only contacts private home-network addresses, and scans at most 1,024 addresses (a /22).
+- It never tries default or guessed passwords, only the login you type, and it stops as soon as the camera rejects that login.
+- Only one scan runs at a time, and only for someone signed in to HomeWatch.
+
+Some cameras need ONVIF or RTSP switched on in their own app first. Reolink and Tapo cameras, for example, often have it off by default.
+
 ## Home Assistant
 
 Enable `mqtt:` in the config and point it at your Mosquitto broker (the Mosquitto add-on works). Each camera appears as a device with these entities:
