@@ -43,7 +43,9 @@ def test_template_examples_parse_when_uncommented(tmp_path):
 
 
 def test_browser_url_and_port_check():
-    assert desktop.browser_url("0.0.0.0", 8080) == "http://127.0.0.1:8080/"
+    assert desktop.browser_url("0.0.0.0", 8080) == "http://127.0.0.1:8080/"  # nosec B104 - test data
+    assert desktop.browser_url("::", 8080) == "http://127.0.0.1:8080/"
+    assert desktop.browser_url("localhost", 8080) == "http://localhost:8080/"
     assert desktop.browser_url("192.168.1.5", 9000) == "http://192.168.1.5:9000/"
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

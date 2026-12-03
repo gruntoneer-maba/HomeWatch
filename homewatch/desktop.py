@@ -10,6 +10,7 @@ It works on any OS (the tests run it on Linux); only the dialog is Windows-only.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import logging
 import logging.handlers
@@ -125,15 +126,22 @@ def ensure_config(root: Path, models_dir: Path, port: int = 8080) -> tuple[Path,
     return path, password
 
 
+def _local_host(host: str) -> str:
+    """The address to connect to: a wildcard listen address (all interfaces) means this PC."""
+    try:
+        if not host or ipaddress.ip_address(host).is_unspecified:
+            return "127.0.0.1"
+    except ValueError:  # a hostname such as "localhost"
+        pass
+    return host
+
+
 def browser_url(host: str, port: int) -> str:
-    if host in ("0.0.0.0", "::", ""):
-        host = "127.0.0.1"
-    return f"http://{host}:{port}/"
+    return f"http://{_local_host(host)}:{port}/"
 
 
 def port_in_use(host: str, port: int) -> bool:
-    if host in ("0.0.0.0", "::", ""):
-        host = "127.0.0.1"
+    host = _local_host(host)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.5)
         return s.connect_ex((host, port)) == 0
