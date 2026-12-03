@@ -118,7 +118,7 @@ def _build(cls, data: dict | None):
 
 
 def load_config(path: str | os.PathLike) -> Config:
-    raw = _expand_env(yaml.safe_load(Path(path).read_text()) or {})
+    raw = _expand_env(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {})
     cams = [_build(CameraConfig, c) for c in raw.pop("cameras", [])]
     cfg = Config(
         data_dir=raw.pop("data_dir", "data"),
