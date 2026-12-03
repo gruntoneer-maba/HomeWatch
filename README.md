@@ -102,3 +102,9 @@ The tests use fake detectors, so they don't need the models.
 ## Privacy and the law
 
 Face recognition is biometric processing. In Ireland and across the EU, a camera that only covers your own property generally falls under GDPR's household exemption. If a camera captures a public footpath, a road or a neighbour's property, data-protection obligations can apply. Angle cameras or use `zone:` to keep public areas out, put up signage, and see the [Data Protection Commission's guidance on domestic CCTV](https://www.dataprotection.ie). Only enrol people who have agreed to it.
+
+## Security and disclaimer
+
+HomeWatch is provided **as is**, without warranty of any kind, under the [MIT licence](LICENSE). Use it at your own risk.
+
+Camera feeds and face data are sensitive. Don't expose HomeWatch directly to the internet: reach it from outside through a VPN such as WireGuard or Tailscale instead of forwarding a port, use a long password, and keep everything updated. To report a security problem, see [SECURITY.md](SECURITY.md).
