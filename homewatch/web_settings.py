@@ -20,6 +20,7 @@ from flask import Response, abort, flash, jsonify, redirect, render_template, re
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import __version__, discovery
+from .safety import safe_back, safe_folder
 from .config import DEVICES, LAYOUTS, CameraConfig, config_dict
 from .detector import COCO_CLASSES
 
@@ -91,22 +92,9 @@ def url_problem(url: str) -> str:
     return discovery.host_problem(urlsplit(url).hostname or "")
 
 
-def path_problem(raw: str) -> str:
+def path_problem(raw: str, extra_roots: list[str] | None = None) -> str:
     """Why this folder can't be used ('' if it can). Creates it if needed."""
-    if not raw:
-        return ""
-    p = Path(raw).expanduser()
-    if not p.is_absolute():
-        example = r"D:\HomeWatch" if os.name == "nt" else "/srv/homewatch"
-        return f"Use a full folder path, for example {example}."
-    try:
-        p.mkdir(parents=True, exist_ok=True)
-        probe = p / ".homewatch-write-test"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
-    except OSError as e:
-        return f"HomeWatch can't write to {p}: {e.strerror or e}."
-    return ""
+    return safe_folder(raw, extra_roots)[0]
 
 
 def _f(form, key, lo, hi, default, cast=float):
@@ -125,6 +113,16 @@ def register_settings(app, hw, h):
     if not hasattr(hw, "restart_needed"):
         hw.restart_needed = set()
     hw.pending_moves = getattr(hw, "pending_moves", [])
+
+    def back(default_endpoint: str, **kw) -> str:
+        return safe_back(request.referrer, request.host, url_for(default_endpoint, **kw))
+
+    def own_roots() -> list[str]:
+        """HomeWatch's own folders are always allowed (e.g. moving back to the default)."""
+        roots = [str(cfg.data_path.resolve().parent), str(cfg.clips_path.resolve().parent)]
+        if cfg.source:
+            roots.append(str(Path(cfg.source).resolve().parent))
+        return roots
 
     def page(name, **kw):
         return render_template(f"settings/{name}.html", section=name, sections=SECTIONS,
@@ -234,7 +232,7 @@ def register_settings(app, hw, h):
                 hw.add_camera(cam)
         except ValueError as e:
             flash(str(e), "error")
-            return redirect(request.referrer or url_for("settings_cameras"))
+            return redirect(back("settings_cameras"))
         persist(f"Saved {cam.name}")
         return redirect(url_for("settings_cameras"))
 
@@ -294,7 +292,7 @@ def register_settings(app, hw, h):
             device = f.get("device") if f.get("device") in DEVICES else "auto"
             model_dir = f.get("model_dir", "").strip() or d.model_dir
             if model_dir != d.model_dir:
-                problem = path_problem(model_dir)
+                problem, model_dir = safe_folder(model_dir, own_roots() + [str(Path(d.model_dir).resolve().parent)])
                 if problem:
                     flash(problem, "error")
                     return redirect(url_for("settings_detection"))
@@ -330,8 +328,13 @@ def register_settings(app, hw, h):
             data_dir = f.get("data_dir", "").strip() or cur_data
             rec_dir = f.get("recordings_dir", "").strip()
             move = f.get("move") == "1"
-            for raw in (data_dir if data_dir != cur_data else "", rec_dir if rec_dir != cur_rec else ""):
-                problem = path_problem(raw)
+            if data_dir != cur_data:
+                problem, data_dir = safe_folder(data_dir, own_roots())
+                if problem:
+                    flash(problem, "error")
+                    return redirect(url_for("settings_recording"))
+            if rec_dir and rec_dir != cur_rec:
+                problem, rec_dir = safe_folder(rec_dir, own_roots())
                 if problem:
                     flash(problem, "error")
                     return redirect(url_for("settings_recording"))
@@ -494,7 +497,7 @@ def register_settings(app, hw, h):
     def settings_restart():
         if not hw.restart:
             flash("This copy of HomeWatch can't restart itself. Stop and start it the way you normally do", "error")
-            return redirect(request.referrer or url_for("settings_system"))
+            return redirect(back("settings_system"))
         moves, hw.pending_moves = list(hw.pending_moves), []
         hw.restart(moves)
         return render_template("settings/restarting.html", page_title="Restarting", moving=bool(moves),
