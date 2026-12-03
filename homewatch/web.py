@@ -299,6 +299,11 @@ def create_app(hw: HomeWatch) -> Flask:
     def _bad(msg: str, code: int = 400):
         return jsonify(error=msg), code
 
+    def _rtsp_url_problem(url: str) -> str:
+        if not url.lower().startswith("rtsp://"):
+            return "The address must start with rtsp://"
+        return discovery.host_problem(urlsplit(url).hostname or "")
+
     @app.get("/cameras/find")
     @login_required
     def find_cameras():
@@ -310,11 +315,9 @@ def create_app(hw: HomeWatch) -> Flask:
     @login_required
     def api_discover():
         subnet = str(_json().get("subnet", "")).strip()
-        if subnet:
-            try:
-                discovery.check_private_network(subnet)
-            except ValueError as e:
-                return _bad(str(e))
+        problem = discovery.network_problem(subnet) if subnet else ""
+        if problem:
+            return _bad(problem)
         if not scanning.acquire(blocking=False):
             return _bad("A scan is already running - wait for it to finish.", 409)
         try:
@@ -337,13 +340,15 @@ def create_app(hw: HomeWatch) -> Flask:
         b = _json()
         ip, user, password = str(b.get("ip", "")), str(b.get("user", "")), str(b.get("password", ""))
         xaddr = str(b.get("xaddr", ""))
+        problem = discovery.host_problem(ip)
+        if problem:
+            return _bad(problem)
         try:
-            discovery.check_private_host(ip)
             port = int(b.get("rtsp_port") or 554)
-            if not 1 <= port <= 65535:
-                raise ValueError("bad port")
-        except ValueError as e:
-            return _bad(str(e))
+        except (TypeError, ValueError):
+            port = 0
+        if not 1 <= port <= 65535:
+            return _bad("The RTSP port must be a number from 1 to 65535.")
         result = {"found": [], "error": "", "method": ""}
         if xaddr:
             result = {**discovery.onvif_streams(xaddr, user, password), "method": "ONVIF"}
@@ -358,10 +363,14 @@ def create_app(hw: HomeWatch) -> Flask:
     @login_required
     def api_discover_preview():
         url = str(_json().get("url", ""))
+        problem = _rtsp_url_problem(url)
+        if problem:
+            return _bad(problem)
         try:
             jpg = discovery.grab_frame_jpeg(url)
-        except ValueError as e:
-            return _bad(str(e))
+        except Exception:  # noqa: BLE001 - details go to the log, not the browser
+            app.logger.warning("Test picture failed", exc_info=True)
+            jpg = None
         if not jpg:
             return _bad("Couldn't get a picture from this address.", 422)
         return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -373,28 +382,25 @@ def create_app(hw: HomeWatch) -> Flask:
         name, url = str(b.get("name", "")).strip(), str(b.get("url", "")).strip()
         if not name or len(name) > 60:
             return _bad("Give the camera a name (up to 60 characters).")
-        try:
-            if not url.lower().startswith("rtsp://"):
-                raise ValueError("The address must start with rtsp://")
-            discovery.check_private_host(urlsplit(url).hostname or "")
-        except ValueError as e:
-            return _bad(str(e))
+        problem = _rtsp_url_problem(url)
+        if problem:
+            return _bad(problem)
         cam = CameraConfig(name=name, url=url, objects=list(DEFAULT_OBJECTS),
                            face_recognition=bool(b.get("face_recognition", True)))
         if any(c.slug == cam.slug for c in hw.cfg.cameras):
             return _bad(f"There's already a camera called {name!r}.")
-        saved, save_error = False, ""
+        saved = False
         if hw.cfg.source:
             try:
                 append_camera(hw.cfg.source, cam)
                 saved = True
-            except Exception as e:  # noqa: BLE001 - still start it; say it won't survive a restart
-                save_error = f"{type(e).__name__}: {e}"
+            except Exception:  # noqa: BLE001 - still start it; the page says it won't survive a restart
+                app.logger.warning("Couldn't save the new camera to %s", hw.cfg.source, exc_info=True)
         try:
             hw.add_camera(cam)
-        except ValueError as e:
-            return _bad(str(e))
-        return jsonify(ok=True, slug=cam.slug, saved=saved, save_error=save_error)
+        except ValueError:
+            return _bad(f"There's already a camera called {name!r}.")
+        return jsonify(ok=True, slug=cam.slug, saved=saved)
 
     # ----------------------------------------------------------------- JSON API
     @app.get("/api/status")

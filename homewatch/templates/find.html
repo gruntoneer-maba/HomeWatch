@@ -93,8 +93,8 @@
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { out.textContent = d.error || "Couldn't add it."; return; }
       out.textContent = d.saved ? "Added and saved. It's live on the Live page now."
-                                : "Added for now, but it couldn't be saved to the settings file" +
-                                  (d.save_error ? ` (${d.save_error})` : "") + ", so add it there too or it will be gone after a restart.";
+                                : "Added for now, but it couldn't be saved to the settings file (details are in " +
+                                  "homewatch.log), so add it there too or it will be gone after a restart.";
       add.disabled = true;
     });
     const bar = el("div", "filters"); bar.append(test, name, add);

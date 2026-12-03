@@ -59,28 +59,47 @@ class NotAllowed(ValueError):
     """The address isn't on a private network, so it won't be contacted."""
 
 
-def check_private_host(host: str) -> str:
-    """Return the host if it's a private/link-local IPv4 or IPv6 address literal."""
+def host_problem(host: str) -> str:
+    """Why this host may not be contacted ("" if it's a private/link-local IP address)."""
     try:
         ip = ipaddress.ip_address(host.strip("[]"))
     except ValueError:
-        raise NotAllowed(f"{host!r} isn't an IP address") from None
+        return "That isn't an IP address, e.g. 192.168.1.50."
     if ip.is_loopback or ip.is_unspecified or ip.is_multicast:
-        raise NotAllowed(f"{host} isn't a camera address")
+        return "That isn't a camera address."
     if not (ip.is_private or ip.is_link_local):
-        raise NotAllowed(f"{host} isn't on a private home network")
-    return str(ip)
+        return "HomeWatch only contacts addresses on your private home network."
+    return ""
+
+
+def check_private_host(host: str) -> str:
+    """Return the normalised host, or raise NotAllowed."""
+    problem = host_problem(host)
+    if problem:
+        raise NotAllowed(problem)
+    return str(ipaddress.ip_address(host.strip("[]")))
+
+
+def network_problem(cidr: str) -> str:
+    """Why this subnet may not be scanned ("" if it's fine)."""
+    try:
+        net = ipaddress.ip_network(cidr.strip(), strict=False)
+    except ValueError:
+        return "Enter a network like 192.168.1.0/24."
+    if net.version != 4:
+        return "Only IPv4 networks can be scanned."
+    if not (net.is_private or net.is_link_local) or net.is_loopback:
+        return "HomeWatch only scans your private home network."
+    if net.num_addresses > MAX_HOSTS:
+        return f"That network is too big - scan at most {MAX_HOSTS} addresses (a /22)."
+    return ""
 
 
 def check_private_network(cidr: str) -> ipaddress.IPv4Network:
-    net = ipaddress.ip_network(cidr.strip(), strict=False)
-    if net.version != 4:
-        raise NotAllowed("Only IPv4 subnets can be scanned")
-    if not (net.is_private or net.is_link_local) or net.is_loopback:
-        raise NotAllowed(f"{net} isn't a private home network")
-    if net.num_addresses > MAX_HOSTS:
-        raise NotAllowed(f"{net} is too big - scan at most {MAX_HOSTS} addresses (a /22)")
-    return net
+    problem = network_problem(cidr)
+    if problem:
+        raise NotAllowed(problem)
+    return ipaddress.ip_network(cidr.strip(), strict=False)
 
 
 def local_subnets() -> list[str]:
@@ -222,6 +241,8 @@ def _recv_headers(sock: socket.socket, limit: int = 32768) -> str:
 
 
 def _md5(text: str) -> str:
+    # RTSP Digest authentication (RFC 2069/2617) is defined with MD5, so a camera can only
+    # check the login this way. Nothing is stored: the hash is sent once to the camera.
     return hashlib.md5(text.encode(), usedforsecurity=False).hexdigest()
 
 
@@ -344,6 +365,8 @@ class OnvifClient:
         if not self.user:
             return ""
         nonce = os.urandom(16)
+        # WS-Security UsernameToken PasswordDigest (used by every ONVIF camera) is defined as
+        # Base64(SHA-1(nonce + created + password)). It's sent once to the camera, never stored.
         created = datetime.fromtimestamp(time.time() + self.clock_offset, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + self.password.encode(),
                                                usedforsecurity=False).digest()).decode()
@@ -421,10 +444,11 @@ def onvif_streams(xaddr: str, user: str, password: str, timeout: float = 5.0) ->
     try:
         streams = OnvifClient(xaddr, user, password, timeout).stream_uris()
         return {"found": streams, "error": "" if streams else "The camera didn't list any RTSP streams."}
-    except NotAllowed as e:
-        return {"found": [], "error": str(e)}
+    except NotAllowed:
+        return {"found": [], "error": "HomeWatch only contacts addresses on your private home network."}
     except PermissionError as e:
-        return {"found": [], "error": str(e)}
+        return {"found": [], "error": "The camera rejected this username or password."
+                if "rejected" in str(e) else "The camera needs its username and password."}
     except (requests.RequestException, RuntimeError) as e:
         return {"found": [], "error": f"ONVIF request failed ({type(e).__name__})."}
 

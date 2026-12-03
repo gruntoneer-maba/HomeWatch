@@ -230,13 +230,14 @@ class OnvifHandler(BaseHTTPRequestHandler):
 
     def _authorised(self, body):
         srv = self.server
-        m = re.search(r"<Username>(.*?)</Username>.*?>([^<]+)</Password>.*?>([^<]+)</Nonce>.*?>([^<]+)</Created>",
-                      body, re.S)
-        if not m or m.group(1) != srv.user:
+        def field(tag):
+            m = re.search(rf"<{tag}\b[^>]{{0,300}}>([^<]{{0,300}})</{tag}>", body)
+            return m.group(1) if m else ""
+        if field("Username") != srv.user:
             return False
-        nonce = base64.b64decode(m.group(3))
-        want = base64.b64encode(hashlib.sha1(nonce + m.group(4).encode() + srv.password.encode()).digest()).decode()
-        return m.group(2) == want
+        nonce = base64.b64decode(field("Nonce"))
+        want = base64.b64encode(hashlib.sha1(nonce + field("Created").encode() + srv.password.encode()).digest()).decode()
+        return field("Password") == want
 
     def _send(self, inner):
         data = f'<s:Envelope xmlns:s="x"><s:Body>{inner}</s:Body></s:Envelope>'.encode()
