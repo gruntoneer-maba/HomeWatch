@@ -43,7 +43,7 @@ web:
   # Only a scrambled (hashed) copy of the password is stored. Forgot it? Use
   # "Reset HomeWatch password" in the Start menu. To pick your own password
   # instead, delete the password_hash line and add:  password: "your-password"
-  password_hash: {password_hash}
+  password_hash: {digest}
 
 # Add your cameras below: remove the [] and copy the example, without the "#".
 # Find your camera's RTSP address in its app or manual. Common patterns:
@@ -113,8 +113,8 @@ def new_password() -> tuple[str, str]:
     """A random password and its hash. Only the hash is ever written to disk."""
     from werkzeug.security import generate_password_hash
 
-    password = secrets.token_urlsafe(12)
-    return password, generate_password_hash(password)
+    secret = secrets.token_urlsafe(12)
+    return secret, generate_password_hash(secret)  # one-way scrypt hash, safe to store
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -129,46 +129,47 @@ def ensure_config(root: Path, models_dir: Path, port: int = 8080) -> tuple[Path,
     path = root / "config.yaml"
     if path.exists():
         return path, None
-    password, password_hash = new_password()
+    secret, digest = new_password()
     _write_atomic(path, CONFIG_TEMPLATE.format(
         data_dir=_yaml_str(str(root / "data")),
         model_dir=_yaml_str(str(models_dir)),
         port=port,
-        password_hash=_yaml_str(password_hash),
+        digest=_yaml_str(digest),
     ))
     (root / "data").mkdir(exist_ok=True)
-    return path, password
+    return path, secret
 
 
 def reset_password(path: Path) -> str:
     """Give the web login a new random password: sets web.password_hash and
     comments out any plain web.password. Other sections (e.g. mqtt) are untouched."""
-    password, password_hash = new_password()
+    secret, digest = new_password()
+    hash_line = f"password_hash: {_yaml_str(digest)}"
     out, section, done = [], None, False
     lines = path.read_text(encoding="utf-8").splitlines()
     for line in lines:
         stripped = line.strip()
         if line and not line[0].isspace() and not stripped.startswith("#"):
             if section == "web" and not done:  # leaving web: without a hash line yet
-                out.insert(web_at + 1, f"  password_hash: {_yaml_str(password_hash)}")
+                out.insert(web_at + 1, f"  {hash_line}")
                 done = True
             section = stripped.split(":", 1)[0]
             if section == "web":
                 web_at = len(out)
         elif section == "web" and stripped.startswith("password_hash:"):
             indent = line[: len(line) - len(line.lstrip())]
-            line, done = f"{indent}password_hash: {_yaml_str(password_hash)}", True
+            line, done = f"{indent}{hash_line}", True
         elif section == "web" and stripped.startswith("password:"):
             indent = line[: len(line) - len(line.lstrip())]
             line = f"{indent}# password: (replaced by Reset HomeWatch password)"
         out.append(line)
     if section == "web" and not done:
-        out.insert(web_at + 1, f"  password_hash: {_yaml_str(password_hash)}")
+        out.insert(web_at + 1, f"  {hash_line}")
         done = True
     if not done:  # no web: section at all
-        out += ["", "web:", f"  password_hash: {_yaml_str(password_hash)}"]
+        out += ["", "web:", f"  {hash_line}"]
     _write_atomic(path, "\n".join(out) + "\n")
-    return password
+    return secret
 
 
 def _local_host(host: str) -> str:
