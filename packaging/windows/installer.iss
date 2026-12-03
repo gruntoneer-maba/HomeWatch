@@ -42,6 +42,7 @@ Name: "{group}\HomeWatch"; Filename: "{app}\HomeWatch.exe"
 Name: "{group}\HomeWatch settings"; Filename: "{app}\HomeWatch.exe"; Parameters: "--settings"
 Name: "{group}\HomeWatch recordings folder"; Filename: "{app}\HomeWatch.exe"; Parameters: "--folder"
 Name: "{group}\Stop HomeWatch"; Filename: "{app}\HomeWatch.exe"; Parameters: "--stop"
+Name: "{group}\Reset HomeWatch password"; Filename: "{app}\HomeWatch.exe"; Parameters: "--reset-password"
 Name: "{group}\Uninstall HomeWatch"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\HomeWatch"; Filename: "{app}\HomeWatch.exe"; Tasks: desktopicon
 Name: "{userstartup}\HomeWatch"; Filename: "{app}\HomeWatch.exe"; Parameters: "--no-browser"; Tasks: startup

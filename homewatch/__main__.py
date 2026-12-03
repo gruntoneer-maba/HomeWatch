@@ -7,7 +7,7 @@ import signal
 import sys
 
 from .app import HomeWatch
-from .config import load_config
+from .config import load_config, login_configured
 from .web import create_app
 
 
@@ -19,7 +19,7 @@ def main(argv=None):
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load_config(args.config)
-    if len(cfg.web.password) < 8:
+    if not login_configured(cfg.web):
         sys.exit("Set web.password (8+ characters) in the config before starting - "
                  "this app shows your cameras, so it must not run without a login.")
 

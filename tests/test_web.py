@@ -39,6 +39,16 @@ def test_requires_login(client):
     assert "Wrong username" in r.text
 
 
+def test_login_with_password_hash(client):
+    from werkzeug.security import generate_password_hash
+
+    client.hw.cfg.web.password = ""
+    client.hw.cfg.web.password_hash = generate_password_hash("hashed-secret")
+    assert "Wrong username" in client.post("/login", data={"username": "admin", "password": ""}).text
+    r = client.post("/login", data={"username": "admin", "password": "hashed-secret"})
+    assert r.status_code == 302
+
+
 def test_pages_and_media(client):
     assert login(client).status_code == 302
     assert "Front Door" in client.get("/").text

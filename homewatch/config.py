@@ -75,8 +75,14 @@ class WebConfig:
     host: str = "127.0.0.1"
     port: int = 8080
     username: str = "admin"
-    password: str = ""           # required - the app refuses to start without one
+    password: str = ""           # required unless password_hash is set
+    password_hash: str = ""      # werkzeug hash; used instead of password when set (Windows app)
     secret_key: str = ""         # generated and stored in data dir if empty
+
+
+def login_configured(web: "WebConfig") -> bool:
+    """A login is set up: a password hash, or a plain password of 8+ characters."""
+    return bool(web.password_hash) or len(web.password) >= 8
 
 
 @dataclass

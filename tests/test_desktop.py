@@ -5,8 +5,10 @@ import time
 
 import yaml
 
+from werkzeug.security import check_password_hash
+
 from homewatch import desktop
-from homewatch.config import load_config
+from homewatch.config import load_config, login_configured
 
 
 def test_first_start_creates_working_config(tmp_path):
@@ -14,8 +16,11 @@ def test_first_start_creates_working_config(tmp_path):
     models = tmp_path / "C:\\Program Files\\HomeWatch\\models"
     path, password = desktop.ensure_config(root, models)
     assert password and len(password) >= 12
+    assert password not in path.read_text(encoding="utf-8")   # only the hash is stored
     cfg = load_config(path)
-    assert cfg.web.password == password
+    assert cfg.web.password == ""
+    assert check_password_hash(cfg.web.password_hash, password)
+    assert login_configured(cfg.web)
     assert cfg.web.host == "127.0.0.1"          # safe default: this PC only
     assert cfg.cameras == []
     assert cfg.mqtt.enabled is False
@@ -25,11 +30,46 @@ def test_first_start_creates_working_config(tmp_path):
 
 
 def test_existing_config_is_left_alone(tmp_path):
-    path, first = desktop.ensure_config(tmp_path, tmp_path / "m")
-    path.write_text(path.read_text(encoding="utf-8").replace(first, "my-own-password"), encoding="utf-8")
+    path, _ = desktop.ensure_config(tmp_path, tmp_path / "m")
+    before = path.read_text(encoding="utf-8")
     again, password = desktop.ensure_config(tmp_path, tmp_path / "m")
     assert again == path and password is None
-    assert load_config(path).web.password == "my-own-password"
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_reset_password_replaces_hash_only_in_web(tmp_path):
+    path, first = desktop.ensure_config(tmp_path, tmp_path / "m")
+    new = desktop.reset_password(path)
+    cfg = load_config(path)
+    assert new != first and new not in path.read_text(encoding="utf-8")
+    assert check_password_hash(cfg.web.password_hash, new)
+    assert not check_password_hash(cfg.web.password_hash, first)
+    assert cfg.mqtt.password == ""                      # mqtt's password line untouched
+    assert cfg.events.retention_days == 14
+
+
+def test_reset_password_replaces_plain_password(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("web:\n  port: 9000\n  password: plain-old-one\nmqtt:\n  password: broker-pw\n",
+                    encoding="utf-8")
+    new = desktop.reset_password(path)
+    cfg = load_config(path)
+    assert cfg.web.password == "" and cfg.web.port == 9000
+    assert check_password_hash(cfg.web.password_hash, new)
+    assert cfg.mqtt.password == "broker-pw"
+    assert "plain-old-one" not in path.read_text(encoding="utf-8")
+
+
+def test_reset_password_adds_web_section_if_missing(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("data_dir: data\n", encoding="utf-8")
+    new = desktop.reset_password(path)
+    assert check_password_hash(load_config(path).web.password_hash, new)
+
+
+def test_new_password_never_printed(tmp_path, capsys):
+    desktop.show_password("s3cret-value-xyz", tmp_path / "config.yaml", first_start=True)
+    assert "s3cret-value-xyz" not in capsys.readouterr().out
 
 
 def test_template_examples_parse_when_uncommented(tmp_path):

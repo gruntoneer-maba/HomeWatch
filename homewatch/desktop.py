@@ -40,7 +40,10 @@ web:
   host: 127.0.0.1
   port: {port}
   username: admin
-  password: {password}       # change it here if you like (8+ characters)
+  # Only a scrambled (hashed) copy of the password is stored. Forgot it? Use
+  # "Reset HomeWatch password" in the Start menu. To pick your own password
+  # instead, delete the password_hash line and add:  password: "your-password"
+  password_hash: {password_hash}
 
 # Add your cameras below: remove the [] and copy the example, without the "#".
 # Find your camera's RTSP address in its app or manual. Common patterns:
@@ -106,24 +109,66 @@ def _yaml_str(value: str) -> str:
     return json.dumps(value)
 
 
+def new_password() -> tuple[str, str]:
+    """A random password and its hash. Only the hash is ever written to disk."""
+    from werkzeug.security import generate_password_hash
+
+    password = secrets.token_urlsafe(12)
+    return password, generate_password_hash(password)
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
 def ensure_config(root: Path, models_dir: Path, port: int = 8080) -> tuple[Path, str | None]:
     """Create config.yaml on first start. Returns (path, new_password or None)."""
     root.mkdir(parents=True, exist_ok=True)
     path = root / "config.yaml"
     if path.exists():
         return path, None
-    password = secrets.token_urlsafe(12)
-    text = CONFIG_TEMPLATE.format(
+    password, password_hash = new_password()
+    _write_atomic(path, CONFIG_TEMPLATE.format(
         data_dir=_yaml_str(str(root / "data")),
         model_dir=_yaml_str(str(models_dir)),
         port=port,
-        password=_yaml_str(password),
-    )
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+        password_hash=_yaml_str(password_hash),
+    ))
     (root / "data").mkdir(exist_ok=True)
     return path, password
+
+
+def reset_password(path: Path) -> str:
+    """Give the web login a new random password: sets web.password_hash and
+    comments out any plain web.password. Other sections (e.g. mqtt) are untouched."""
+    password, password_hash = new_password()
+    out, section, done = [], None, False
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for line in lines:
+        stripped = line.strip()
+        if line and not line[0].isspace() and not stripped.startswith("#"):
+            if section == "web" and not done:  # leaving web: without a hash line yet
+                out.insert(web_at + 1, f"  password_hash: {_yaml_str(password_hash)}")
+                done = True
+            section = stripped.split(":", 1)[0]
+            if section == "web":
+                web_at = len(out)
+        elif section == "web" and stripped.startswith("password_hash:"):
+            indent = line[: len(line) - len(line.lstrip())]
+            line, done = f"{indent}password_hash: {_yaml_str(password_hash)}", True
+        elif section == "web" and stripped.startswith("password:"):
+            indent = line[: len(line) - len(line.lstrip())]
+            line = f"{indent}# password: (replaced by Reset HomeWatch password)"
+        out.append(line)
+    if section == "web" and not done:
+        out.insert(web_at + 1, f"  password_hash: {_yaml_str(password_hash)}")
+        done = True
+    if not done:  # no web: section at all
+        out += ["", "web:", f"  password_hash: {_yaml_str(password_hash)}"]
+    _write_atomic(path, "\n".join(out) + "\n")
+    return password
 
 
 def _local_host(host: str) -> str:
@@ -170,17 +215,37 @@ def watch_for_stop(root: Path, on_stop, interval: float = 1.0) -> threading.Thre
     return t
 
 
+def _dialog(title: str, text: str) -> bool:
+    if os.name != "nt" or os.environ.get("HOMEWATCH_NO_DIALOG"):
+        return False
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)  # MB_ICONINFORMATION
+        return True
+    except Exception:  # pragma: no cover - only reached if the dialog fails
+        return False
+
+
 def show_message(title: str, text: str) -> None:
     """Windows dialog box; printed elsewhere (or when no dialog is wanted)."""
-    if os.name == "nt" and not os.environ.get("HOMEWATCH_NO_DIALOG"):
-        try:
-            import ctypes
+    if not _dialog(title, text):
+        print(f"{title}: {text}")
 
-            ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)  # MB_ICONINFORMATION
-            return
-        except Exception:  # pragma: no cover - only reached if the dialog fails
-            pass
-    print(f"{title}: {text}")
+
+def show_password(password: str, cfg_path: Path, first_start: bool) -> None:
+    """Show a new password once, in a dialog only: it is never printed or logged."""
+    head = f"{APP_NAME} is set up." if first_start else "Your HomeWatch password has been reset."
+    text = (f"{head}\n\nSign in with:\n\n    Username: admin\n    Password: {password}\n\n"
+            "Write it down or save it in your password manager: it isn't stored anywhere "
+            "readable and won't be shown again. If you lose it, use \"Reset HomeWatch password\" "
+            "in the Start menu.")
+    if first_start:
+        text += ("\n\nAdd your cameras with \"HomeWatch settings\" in the Start menu, "
+                 "then stop and start HomeWatch.")
+    if not _dialog(APP_NAME, text):
+        print(f"{head} The new password can only be shown in the Windows dialog. "
+              f"Run with --reset-password on Windows, or set web.password in {cfg_path}.")
 
 
 def open_file(path: Path) -> None:
@@ -205,6 +270,7 @@ def main(argv=None) -> int:
     ap.add_argument("--stop", action="store_true", help="stop the running HomeWatch")
     ap.add_argument("--settings", action="store_true", help="open the settings file")
     ap.add_argument("--folder", action="store_true", help="open the HomeWatch data folder")
+    ap.add_argument("--reset-password", action="store_true", help="set a new random web password")
     ap.add_argument("--no-browser", action="store_true", help="don't open the web page")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
@@ -219,7 +285,15 @@ def main(argv=None) -> int:
         request_stop(root)
         return 0
 
-    cfg_path, new_password = ensure_config(root, bundled_models_dir())
+    cfg_path, first_password = ensure_config(root, bundled_models_dir())
+    if args.reset_password:
+        if first_password:
+            show_password(first_password, cfg_path, first_start=True)
+        else:
+            reset = reset_password(cfg_path)
+            show_password(reset, cfg_path, first_start=False)
+            show_message(APP_NAME, "If HomeWatch is running, stop and start it for the new password to work.")
+        return 0
     if args.settings:
         open_file(cfg_path)
         return 0
@@ -227,7 +301,7 @@ def main(argv=None) -> int:
         open_file(root)
         return 0
 
-    from .config import load_config
+    from .config import load_config, login_configured
 
     try:
         cfg = load_config(cfg_path)
@@ -242,19 +316,17 @@ def main(argv=None) -> int:
         if not args.no_browser:
             webbrowser.open(url)
         return 0
-    if len(cfg.web.password) < 8:
-        show_message(APP_NAME, f"Set a password of 8 or more characters in the settings file first:\n{cfg_path}")
+    if not login_configured(cfg.web):
+        show_message(APP_NAME, "There's no sign-in password set. Use \"Reset HomeWatch password\" in the "
+                               f"Start menu, or set a password of 8+ characters in:\n{cfg_path}")
         return 2
 
     setup_logging(root, args.verbose)
     log = logging.getLogger("homewatch.desktop")
     os.chdir(root)
 
-    if new_password:
-        show_message(f"{APP_NAME} is set up",
-                     f"Sign in with:\n\n    Username: admin\n    Password: {new_password}\n\n"
-                     f"Add your cameras with \"HomeWatch settings\" in the Start menu, "
-                     f"then stop and start HomeWatch.\n\nSettings: {cfg_path}")
+    if first_password:
+        show_password(first_password, cfg_path, first_start=True)
 
     from .app import HomeWatch
     from .web import create_app
