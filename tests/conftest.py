@@ -52,3 +52,9 @@ def cfg(tmp_path):
 @pytest.fixture
 def frames():
     return make_frame
+
+
+@pytest.fixture(autouse=True)
+def _no_windows_dialogs(monkeypatch):
+    """The desktop launcher shows Windows message boxes; in tests nobody can click OK."""
+    monkeypatch.setenv("HOMEWATCH_NO_DIALOG", "1")

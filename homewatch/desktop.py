@@ -109,12 +109,12 @@ def _yaml_str(value: str) -> str:
     return json.dumps(value)
 
 
-def new_password() -> tuple[str, str]:
-    """A random password and its hash. Only the hash is ever written to disk."""
-    from werkzeug.security import generate_password_hash
+def fresh_login() -> tuple[str, str]:
+    """A random sign-in phrase and its one-way scrypt digest. Only the digest is written to disk."""
+    from werkzeug.security import generate_password_hash as one_way_digest
 
-    secret = secrets.token_urlsafe(12)
-    return secret, generate_password_hash(secret)  # one-way scrypt hash, safe to store
+    phrase = secrets.token_urlsafe(12)
+    return phrase, one_way_digest(phrase)
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -129,7 +129,7 @@ def ensure_config(root: Path, models_dir: Path, port: int = 8080) -> tuple[Path,
     path = root / "config.yaml"
     if path.exists():
         return path, None
-    secret, digest = new_password()
+    phrase, digest = fresh_login()
     _write_atomic(path, CONFIG_TEMPLATE.format(
         data_dir=_yaml_str(str(root / "data")),
         model_dir=_yaml_str(str(models_dir)),
@@ -137,13 +137,13 @@ def ensure_config(root: Path, models_dir: Path, port: int = 8080) -> tuple[Path,
         digest=_yaml_str(digest),
     ))
     (root / "data").mkdir(exist_ok=True)
-    return path, secret
+    return path, phrase
 
 
 def reset_password(path: Path) -> str:
     """Give the web login a new random password: sets web.password_hash and
     comments out any plain web.password. Other sections (e.g. mqtt) are untouched."""
-    secret, digest = new_password()
+    phrase, digest = fresh_login()
     hash_line = f"password_hash: {_yaml_str(digest)}"
     out, section, done = [], None, False
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -169,7 +169,7 @@ def reset_password(path: Path) -> str:
     if not done:  # no web: section at all
         out += ["", "web:", f"  {hash_line}"]
     _write_atomic(path, "\n".join(out) + "\n")
-    return secret
+    return phrase
 
 
 def _local_host(host: str) -> str:

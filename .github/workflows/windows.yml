@@ -40,6 +40,9 @@ jobs:
           pip install -r requirements-dev.txt "pyinstaller>=6.10"
 
       - name: Run the tests on Windows
+        timeout-minutes: 10
+        env:
+          HOMEWATCH_NO_DIALOG: '1'
         run: python -m pytest -q
 
       - name: Version
