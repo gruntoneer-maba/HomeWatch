@@ -75,8 +75,14 @@ class WebConfig:
     host: str = "127.0.0.1"
     port: int = 8080
     username: str = "admin"
-    password: str = ""           # required - the app refuses to start without one
+    password: str = ""           # required unless password_hash is set
+    password_hash: str = ""      # werkzeug hash; used instead of password when set (Windows app)
     secret_key: str = ""         # generated and stored in data dir if empty
+
+
+def login_configured(web: "WebConfig") -> bool:
+    """A login is set up: a password hash, or a plain password of 8+ characters."""
+    return bool(web.password_hash) or len(web.password) >= 8
 
 
 @dataclass
@@ -118,7 +124,7 @@ def _build(cls, data: dict | None):
 
 
 def load_config(path: str | os.PathLike) -> Config:
-    raw = _expand_env(yaml.safe_load(Path(path).read_text()) or {})
+    raw = _expand_env(yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {})
     cams = [_build(CameraConfig, c) for c in raw.pop("cameras", [])]
     cfg = Config(
         data_dir=raw.pop("data_dir", "data"),

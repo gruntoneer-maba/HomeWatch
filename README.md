@@ -16,6 +16,17 @@ Self-hosted CCTV for IP cameras with **object detection**, **face recognition**,
 
 All models come from the [OpenCV model zoo](https://github.com/opencv/opencv_zoo) under the Apache-2.0 licence and are downloaded automatically. No PyTorch is needed.
 
+## Windows app
+
+Download **HomeWatch-Setup-x.y.z.exe** from the [latest release](https://github.com/gruntoneer-maba/HomeWatch/releases/latest) and run it. It installs for your user only, so no administrator rights are needed, and it includes everything: Python, the detection models and ffmpeg.
+
+- On first start HomeWatch shows your sign-in password once and opens `http://127.0.0.1:8080`. Only a hashed copy is stored. If you lose it, use **Reset HomeWatch password** in the Start menu.
+- Add your cameras with **HomeWatch settings** in the Start menu, save, then use **Stop HomeWatch** and start **HomeWatch** again.
+- It runs in the background, and the installer can start it when you sign in to Windows. Settings, recordings and the log live in `%LOCALAPPDATA%\HomeWatch`. Uninstalling keeps them.
+- By default only the PC itself can open HomeWatch. To use it from your phone on the same Wi-Fi, set `web: host: 0.0.0.0` in the settings.
+
+The installer isn't code-signed yet, so Windows SmartScreen may warn about it: choose **More info**, then **Run anyway**.
+
 ## Quick start (Docker, recommended)
 
 ```bash

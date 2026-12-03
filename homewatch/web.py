@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template, request,
                    send_file, session, url_for)
+from werkzeug.security import check_password_hash
 
 from .app import HomeWatch
 from .faces import Face
@@ -74,7 +75,11 @@ def create_app(hw: HomeWatch) -> Flask:
     def login():
         if request.method == "POST":
             user_ok = hmac.compare_digest(request.form.get("username", ""), hw.cfg.web.username)
-            pw_ok = hmac.compare_digest(request.form.get("password", ""), hw.cfg.web.password)
+            given = request.form.get("password", "")
+            if hw.cfg.web.password_hash:
+                pw_ok = check_password_hash(hw.cfg.web.password_hash, given)
+            else:
+                pw_ok = hmac.compare_digest(given, hw.cfg.web.password)
             if user_ok and pw_ok:
                 session.clear()
                 session.permanent = True

@@ -1,0 +1,23 @@
+HomeWatch for Windows includes the following third-party software.
+
+FFmpeg (ffmpeg.exe in the "ffmpeg" folder)
+  Used as a separate program to save camera clips as H.264 video.
+  This build comes from https://github.com/BtbN/FFmpeg-Builds and is licensed
+  under the GNU General Public License v3 (it includes libx264).
+  Source code: https://github.com/BtbN/FFmpeg-Builds and https://ffmpeg.org/download.html
+  The licence text is in ffmpeg\LICENSE.txt.
+
+ONNX models (the "models" folder), from the OpenCV model zoo
+  https://github.com/opencv/opencv_zoo - Apache License 2.0
+  - YOLOX object detection
+  - YuNet face detection
+  - SFace face recognition
+
+Python and Python libraries bundled by PyInstaller
+  Python (PSF License), OpenCV (Apache 2.0), NumPy (BSD), Flask, Werkzeug,
+  Jinja2, ItsDangerous, Click, MarkupSafe (BSD), Waitress (ZPL 2.1),
+  PyYAML (MIT), Requests (Apache 2.0), urllib3 (MIT), certifi (MPL 2.0),
+  charset-normalizer (MIT), idna (BSD), paho-mqtt (EPL 2.0 / EDL 1.0).
+
+HomeWatch itself is MIT licensed - see LICENSE.txt. It is provided "as is",
+without warranty of any kind.
