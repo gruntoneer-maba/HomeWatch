@@ -1,11 +1,17 @@
-<a class="ev card" href="/events/{{ ev.id }}">
-  {% if ev.snapshot %}<img loading="lazy" src="/media/snapshot/{{ ev.id }}" alt="">{% else %}<div class="noimg"></div>{% endif %}
+{% set cat = ev.labels|category %}
+<a class="ev" href="/events/{{ ev.id }}">
+  <div class="shot">
+    {% if ev.snapshot %}<img loading="lazy" src="/media/snapshot/{{ ev.id }}" alt="">{% else %}<div class="noimg"><svg class="icon lg"><use href="#i-cctv"/></svg></div>{% endif %}
+    <span class="len">{{ ev|dur }}</span>
+    {% if ev.starred %}<svg class="icon star" aria-label="Starred"><use href="#i-star"/></svg>{% endif %}
+  </div>
+  <div class="strip c-{{ 'unknown' if ev.unknown_faces and not ev.people else cat }}"></div>
   <div class="meta">
-    <strong>{{ ev.camera }}</strong> <span class="muted">{{ ev.started|dt }} · {{ ev|dur }}</span>
+    <div class="when"><b>{{ ev.camera }}</b><span class="muted">{{ ev.started|time }}</span></div>
     <div class="tags">
       {% for p in ev.people %}<span class="tag known">{{ p }}</span>{% endfor %}
       {% if ev.unknown_faces %}<span class="tag unknown">{{ ev.unknown_faces }} unknown</span>{% endif %}
-      {% for l in ev.labels %}<span class="tag">{{ l }}</span>{% endfor %}
+      {% for l in ev.labels %}<span class="tag {{ [l]|category }}">{{ l }}</span>{% endfor %}
     </div>
   </div>
 </a>

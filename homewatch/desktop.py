@@ -27,8 +27,9 @@ APP_NAME = "HomeWatch"
 STOP_FILE = "stop.request"
 
 CONFIG_TEMPLATE = """\
-# HomeWatch settings. Save this file, then use "Stop HomeWatch" and start
-# HomeWatch again from the Start menu for changes to take effect.
+# HomeWatch settings. The easiest way to change them is the Settings page in
+# HomeWatch itself. If you edit this file by hand instead, save it, then use
+# "Stop HomeWatch" and start HomeWatch again from the Start menu.
 # Any value can come from an environment variable: ${{VAR}} or ${{VAR:-default}}
 
 data_dir: {data_dir}         # clips, snapshots and databases
@@ -251,8 +252,8 @@ def show_password(password: str, cfg_path: Path, first_start: bool) -> None:
             "readable and won't be shown again. If you lose it, use \"Reset HomeWatch password\" "
             "in the Start menu.")
     if first_start:
-        text += ("\n\nAdd your cameras with \"HomeWatch settings\" in the Start menu, "
-                 "then stop and start HomeWatch.")
+        text += ("\n\nAdd your cameras on the web page: Add camera finds them on your network, "
+                 "and Settings changes everything else.")
     if not _dialog(APP_NAME, text):
         print(f"{head} The new password can only be shown in the Windows dialog. "
               f"Run with --reset-password on Windows, or set web.password in {cfg_path}.")
@@ -321,6 +322,11 @@ def main(argv=None) -> int:
         return 2
     url = browser_url(cfg.web.host, cfg.web.port)
 
+    from . import restart
+
+    if restart.is_restart():  # restarted from the web page: wait for the old copy, no new tab
+        restart.wait_until_free(cfg.web.host, cfg.web.port)
+        args.no_browser = True
     if port_in_use(cfg.web.host, cfg.web.port):
         # Already running (or another program uses the port): just open the page.
         if not args.no_browser:
@@ -347,6 +353,7 @@ def main(argv=None) -> int:
         log.exception("Startup failed")
         show_message(APP_NAME, f"HomeWatch couldn't start:\n\n{exc}\n\nDetails are in {root / 'homewatch.log'}")
         return 1
+    hw.restart = restart.make_restarter(hw)
     hw.start()
     app = create_app(hw)
 

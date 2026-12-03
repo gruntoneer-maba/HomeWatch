@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Add camera · HomeWatch{% endblock %}
+
 {% block body %}
 <div class="card">
   <h2>Find cameras on your network</h2>
@@ -17,6 +17,7 @@
 
 <details class="card">
   <summary>Know the address already? Enter it by hand</summary>
+  <p class="small muted" style="margin:10px 0 0">Know the full RTSP address? <a href="/settings/cameras/new">Add the camera by address</a> instead.</p>
   <div class="filters" style="margin-top:8px">
     <input id="manual-ip" placeholder="Camera IP, e.g. 192.168.1.50" size="22">
     <input id="manual-port" placeholder="RTSP port" value="554" size="6">

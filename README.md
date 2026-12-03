@@ -4,6 +4,16 @@ Self-hosted CCTV for IP cameras with **object detection**, **face recognition**,
 
 ## Features
 
+**In the web page**
+- **Dashboard**: cameras online, today's events compared with yesterday, who was recognised, unknown faces waiting for a name, storage use, and an activity chart for the last 24 hours or 7 days
+- **Live view wall** with grids of 1, 2, 3, 4, 6, 8, 10, 12, 14 or 16 cameras. You can drag cameras to swap them, double-click one to fill the wall, page or auto-cycle through more cameras than fit, go full screen, and save named views (for example "Outside" or "Night") that work on every device. Grids of up to 4 cameras get smooth live video. Bigger grids get small pictures refreshed up to 4 times a second.
+- **Timeline**: one row per camera across the day, with events coloured by what was seen (people, vehicles, animals, unknown faces). Zoom from 24 hours to 1 hour, drag along the day, hover to preview, click to play, and step through events with the arrow keys
+- **Events**: grouped by day and filtered by camera, object, person, date, unknown faces or starred. Events have previous/next buttons and a download button, and you can delete many at once. **Starred events are never deleted automatically.**
+- **Settings for everything**, with no file editing: cameras (with a connection test and a **detection zone you draw on the camera's picture**), detection and face-matching strictness, recording length, how long recordings are kept and a **space limit**, **data and recordings folders** (recordings can go on a bigger drive, with your existing files moved for you), Home Assistant and webhooks, username and password, and access from your phone
+- **System page**: health of each camera, processor and memory use, a recent log, a password-free settings backup, and a **Restart** button
+- Pop-up alerts on any page when something is seen, dark and light themes, and a layout that works on a phone
+
+**Underneath**
 - **Any RTSP camera** (Reolink, Hikvision, Dahua, Tapo, Amcrest, …) with auto-reconnect
 - **Object detection** (YOLOX) for people, cars, animals and any of the 80 COCO classes, with optional detection zones
 - **Face recognition** (YuNet + SFace). You enrol family members, and anyone else is flagged as **unknown**
@@ -12,7 +22,8 @@ Self-hosted CCTV for IP cameras with **object detection**, **face recognition**,
 - **Searchable history** by camera, object, person, date or "unknown faces only"
 - **One-tap enrolment**: name an unknown face from an event and that person is recognised from then on
 - **Home Assistant over MQTT** with auto-discovery: motion, person, unknown-face, last-person and last-object sensors, plus a snapshot camera per CCTV camera. Webhooks are also supported
-- Login-protected web UI with CSRF protection and automatic retention cleanup
+- **Graphics-card acceleration**: object detection can run on the GPU through ONNX Runtime. That means DirectML on Windows (any DirectX 12 card from NVIDIA, AMD or Intel, no CUDA install needed) or CUDA on Linux, and it falls back to the processor by itself
+- Login-protected web UI with CSRF protection, automatic retention cleanup and a storage limit
 
 All models come from the [OpenCV model zoo](https://github.com/opencv/opencv_zoo) under the Apache-2.0 licence and are downloaded automatically. No PyTorch is needed.
 
@@ -21,9 +32,10 @@ All models come from the [OpenCV model zoo](https://github.com/opencv/opencv_zoo
 Download **HomeWatch-Setup-x.y.z.exe** from the [latest release](https://github.com/gruntoneer-maba/HomeWatch/releases/latest) and run it. It installs for your user only, so no administrator rights are needed, and it includes everything: Python, the detection models and ffmpeg.
 
 - On first start HomeWatch shows your sign-in password once and opens `http://127.0.0.1:8080`. Only a hashed copy is stored. If you lose it, use **Reset HomeWatch password** in the Start menu.
-- Add your cameras with **HomeWatch settings** in the Start menu, save, then use **Stop HomeWatch** and start **HomeWatch** again.
+- Add cameras with **Add camera** in the web page, which finds them on your network. Everything else is under **Settings**, and changes apply straight away. Folder, port and graphics-card changes take effect after **Settings > System > Restart HomeWatch**.
 - It runs in the background, and the installer can start it when you sign in to Windows. Settings, recordings and the log live in `%LOCALAPPDATA%\HomeWatch`. Uninstalling keeps them.
-- By default only the PC itself can open HomeWatch. To use it from your phone on the same Wi-Fi, set `web: host: 0.0.0.0` in the settings.
+- By default only the PC itself can open HomeWatch. To use it from your phone on the same Wi-Fi, choose **Settings > Sign-in & access > Phones and computers on my home network**, then restart HomeWatch.
+- With a graphics card, leave **Settings > Detection > Processor** on *Automatic*. HomeWatch uses the card through DirectML, and the Detection page shows what it's running on.
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn about it: choose **More info**, then **Run anyway**.
 
@@ -55,7 +67,8 @@ python -m homewatch -c config.yaml
 2. **Enrol faces.** Go to **Faces** and upload 3–5 clear photos per person. You can also name unknown faces straight from an event. More samples taken in different light improve accuracy.
 3. **Tune recognition.** If strangers get labelled as family, raise `face_match_threshold` (for example to 0.45). If family shows up as "unknown", add more photos.
 4. **Draw a zone** to ignore the pavement or road: `zone: [[x,y], ...]` in fractions of the frame. An object counts when its *feet* are inside the zone.
-5. **GPU:** set `use_cuda: true` if your OpenCV build has CUDA. Otherwise the CPU is fine for a few cameras.
+5. **GPU:** under **Settings > Detection**, pick the processor. *Automatic* uses DirectML on Windows (any DirectX 12 graphics card) or CUDA on Linux if `onnxruntime-gpu` is installed (`detection: device: auto | directml | cuda | cpu` in the file). Small cards such as a Quadro P400 or GT 1030 still take much of the work off the processor.
+6. **Recordings on another drive:** set **Settings > Recording & storage > Recordings folder** (for example `D:\HomeWatch`), keep *Move existing recordings* ticked, and restart. A **space limit** deletes the oldest unstarred clips first when the folder gets full.
 
 ## Finding and adding cameras
 
@@ -81,12 +94,12 @@ There's no fixed limit. What matters is the CPU and RAM, and above all the strea
 | Minimum | Raspberry Pi 5 (8 GB), Docker | 2–3 |
 | Entry | Intel N100 mini PC, 8 GB RAM | 4–6 |
 | Recommended | Intel Core i5 (8th gen+) or Ryzen 5, 16 GB RAM, SSD | 8–12 |
-| Larger | The same with an NVIDIA GPU (needs OpenCV built with CUDA; not in the Windows installer) | 16+ |
+| Larger | The same with a graphics card (DirectML on Windows, CUDA on Linux) | 16+ |
 
 - Every stream is decoded all the time. Object detection only runs while there's motion, and drops frames rather than falling behind.
 - The 3-second pre-roll is kept in RAM, uncompressed: about 20 MB per camera on a sub-stream, about 190 MB at 1080p.
 - Clips are only saved for events. Allow roughly 3–5 MB per minute of events on a sub-stream, or 15–20 MB at 1080p, kept for 14 days by default.
-- The Live page shows smooth video for up to 4 cameras. With more, the tiles refresh once a second, and clicking a camera opens full live video. At most 8 live videos run at once, shared between everyone watching. Beyond that, a camera page falls back to a picture every second.
+- The Live view wall shows smooth video for grids of up to 4 cameras. Bigger grids show small pictures sized to each tile and refreshed 1 to 4 times a second (**Settings > General**). Double-clicking a tile switches it to full live video. At most 8 live videos run at once, shared between everyone watching. Beyond that, a tile falls back to refreshed pictures.
 
 ## Home Assistant
 
@@ -129,8 +142,12 @@ RTSP reader thread ─► motion gate ─► YOLOX objects ─► (person?) YuNe
         │                                   │
    H.264 clip (ffmpeg)               Notifier ─► MQTT / webhook ─► Home Assistant
                                             │
-                                   Flask web UI (live MJPEG, events, faces)
+                       Flask web UI (dashboard, live wall, timeline, events, faces, settings)
 ```
+
+## Settings file
+
+The web Settings pages write `config.yaml` for you. If you write the file by hand, the first save from the web page keeps your hand-written copy as `config.yaml.bak`. Values you set with `${ENVIRONMENT_VARIABLES}` stay as variables and are never written out as secrets. Camera and MQTT passwords are never sent back to the browser.
 
 ## Development
 

@@ -1,45 +1,56 @@
 {% extends "base.html" %}
-{% block title %}Faces · HomeWatch{% endblock %}
 {% block body %}
-<form class="card" method="post" action="/faces/upload" enctype="multipart/form-data">
-  <h2>Add a person</h2>
-  <p class="muted">Upload 3–5 clear photos of their face (different angles and lighting work best).</p>
-  <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input name="name" list="known" placeholder="Name" required>
-  <input type="file" name="images" accept="image/*" multiple required>
-  <button>Add</button>
-</form>
-<datalist id="known">{% for p in people %}<option>{{ p }}</option>{% endfor %}</datalist>
-
-<h2>Known people</h2>
-{% for name, samples in people.items() %}
-<div class="card person">
-  <div class="camhead"><strong>{{ name }}</strong> <span class="muted small">{{ samples|length }} photo(s)</span>
-    <form method="post" action="/faces/person/delete" onsubmit="return confirm('Remove {{ name }}?')">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ name }}">
-      <button class="danger small">Remove</button></form></div>
-  <div class="thumbs">
-  {% for s in samples %}
-    <form method="post" action="/faces/sample/{{ s.id }}/delete" class="thumb">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <img src="/media/known/{{ s.id }}" alt=""><button title="Delete photo">×</button></form>
-  {% endfor %}
+<div class="cols" style="grid-template-columns:minmax(0,1fr) minmax(300px,380px);align-items:start">
+  <div class="stack" style="gap:16px">
+    {% if unknown %}
+    <section class="panel">
+      <div class="panel-head"><h2>Waiting for a name</h2><span class="small muted">{{ unknown|length }} face{{ '' if unknown|length == 1 else 's' }}</span></div>
+      <p class="muted" style="margin:-6px 0 14px">Name the people you know. Dismiss strangers and delivery drivers.</p>
+      <section class="faces">
+      {% for u in unknown %}
+        <div class="face">
+          <a href="/events/{{ u.event_id }}" title="See the event"><img src="/media/unknown/{{ u.id }}" alt="Unknown face"></a>
+          <form method="post" action="/faces/unknown/{{ u.id }}/enrol">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input name="name" list="known" placeholder="Name" required aria-label="Name"><button class="primary sm">Save</button>
+          </form>
+          <form method="post" action="/faces/unknown/{{ u.id }}/dismiss" style="margin-top:2px">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><button class="link small" style="padding:4px 2px">Dismiss</button></form>
+        </div>
+      {% endfor %}
+      </section>
+    </section>
+    {% endif %}
+    <section class="panel">
+      <div class="panel-head"><h2>People HomeWatch knows</h2><span class="small muted">{{ people|length }}</span></div>
+      {% for name, samples in people.items() %}
+      <div class="toggle-row" style="align-items:flex-start">
+        <div style="min-width:0">
+          <div class="row" style="margin-bottom:8px"><b>{{ name }}</b><span class="small muted">{{ samples|length }} photo{{ '' if samples|length == 1 else 's' }}{{ ' (add a few more for better results)' if samples|length < 3 }}</span>
+            <a class="small" href="/events?person={{ name|urlencode }}">Events</a></div>
+          <div class="thumbs">
+          {% for s in samples %}
+            <form method="post" action="/faces/sample/{{ s.id }}/delete" class="thumb">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <img src="/media/known/{{ s.id }}" alt="{{ name }}"><button title="Delete this photo" aria-label="Delete this photo">×</button></form>
+          {% endfor %}
+          </div>
+        </div>
+        <form method="post" action="/faces/person/delete" onsubmit="return confirm('Remove {{ name }}? HomeWatch will stop recognising them.')">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ name }}">
+          <button class="ghost sm">Remove</button></form>
+      </div>
+      {% else %}<div class="empty"><h3>No one added yet</h3><p>Add family with a few photos, or name faces as cameras see them.</p></div>{% endfor %}
+    </section>
   </div>
+  <form class="panel stack" method="post" action="/faces/upload" enctype="multipart/form-data" style="position:sticky;top:calc(var(--top) + 22px)">
+    <h2>Add a person</h2>
+    <p class="muted" style="margin:0">3 to 5 clear photos of their face work best: different angles and light.</p>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="field">Name <input name="name" list="known" required></label>
+    <label class="field">Photos <input type="file" name="images" accept="image/*" multiple required></label>
+    <button class="primary">Add person</button>
+  </form>
 </div>
-{% else %}<p class="muted">No one enrolled yet.</p>{% endfor %}
-
-<h2>Recent unknown faces</h2>
-<section class="grid faces">
-{% for u in unknown %}
-  <div class="card face">
-    <a href="/events/{{ u.event_id }}"><img src="/media/unknown/{{ u.id }}" alt=""></a>
-    <form method="post" action="/faces/unknown/{{ u.id }}/enrol">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input name="name" list="known" placeholder="Name" required><button>Save</button>
-    </form>
-    <form method="post" action="/faces/unknown/{{ u.id }}/dismiss">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="link small">Dismiss</button></form>
-  </div>
-{% else %}<p class="muted">None.</p>{% endfor %}
-</section>
+<datalist id="known">{% for p in people %}<option>{{ p }}</option>{% endfor %}</datalist>
 {% endblock %}

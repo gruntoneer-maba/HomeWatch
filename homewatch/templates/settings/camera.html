@@ -1,0 +1,83 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<form class="panel" method="post" action="/settings/cameras/save" id="camform">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="old_slug" value="{{ slug or '' }}">
+  <div class="panel-head"><h2>{{ cam.name if slug else 'Add a camera' }}</h2>
+    {% if slug %}<a class="btn sm ghost" href="/camera/{{ slug }}">Camera page</a>{% endif %}</div>
+
+  <div class="form-grid">
+    <label class="field">Name <input name="name" value="{{ cam.name }}" maxlength="60" required placeholder="Front door"></label>
+  </div>
+  <div class="form-grid" style="margin-top:14px;grid-template-columns:minmax(0,2fr) minmax(0,1fr)">
+    <label class="field">Stream address
+      <input name="url" value="{{ url }}" required placeholder="rtsp://admin@192.168.1.50:554/h264Preview_01_sub" autocomplete="off" spellcheck="false">
+      <span class="hint">Tip: use the camera's sub-stream. Detection is just as good and needs far less computer power.</span></label>
+    <label class="field">Camera password
+      <input name="password" type="password" autocomplete="new-password" placeholder="{{ 'Saved - leave blank to keep' if has_password else 'Only if the address needs one' }}"></label>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button type="button" class="sm" data-test><svg class="icon sm"><use href="#i-camera-shot"/></svg>Test connection</button>
+    <span class="small muted" data-test-msg></span>
+  </div>
+  <img data-test-img alt="Test picture" hidden style="margin-top:10px;max-width:480px;width:100%;border-radius:var(--r)">
+
+  <h3 style="margin:24px 0 6px">What to look for</h3>
+  <p class="hint" style="margin:0 0 10px">An event starts when one of these is seen. Everything else is ignored.</p>
+  <div class="objs">
+    {% for o in common %}<label><input type="checkbox" name="objects" value="{{ o }}" {{ 'checked' if o in cam.objects }}>{{ o|capitalize }}</label>{% endfor %}
+  </div>
+  <details style="margin-top:10px"><summary class="small muted" style="cursor:pointer">More things ({{ more|length }})</summary>
+    <div class="objs" style="margin-top:10px">{% for o in more %}<label><input type="checkbox" name="objects" value="{{ o }}" {{ 'checked' if o in cam.objects }}>{{ o|capitalize }}</label>{% endfor %}</div>
+  </details>
+
+  <div class="form-grid" style="margin-top:20px">
+    <label class="field">How sure before it counts
+      <div class="range-row"><input type="range" name="min_confidence" min="0.2" max="0.95" step="0.05" value="{{ cam.min_confidence }}" data-out="%"><output></output></div>
+      <span class="hint">Higher means fewer false alarms but may miss some. 50% suits most cameras.</span></label>
+    <label class="field">Motion needed to wake detection
+      <div class="range-row"><input type="range" name="motion_pct" min="0.05" max="5" step="0.05" value="{{ (cam.motion_threshold * 100)|round(2) }}" data-out="pct"><output></output></div>
+      <span class="hint">Share of the picture that must change. Raise it if trees or rain keep waking it.</span></label>
+    <label class="field">Checks per second
+      <div class="range-row"><input type="range" name="analysis_fps" min="1" max="15" step="1" value="{{ cam.analysis_fps|int }}" data-out="n"><output></output></div>
+      <span class="hint">5 is plenty for people and cars. Lower saves computer power.</span></label>
+    <label class="field">Recording frame rate
+      <div class="range-row"><input type="range" name="record_fps" min="2" max="25" step="1" value="{{ cam.record_fps|int }}" data-out="fps"><output></output></div>
+      <span class="hint">Frames per second in saved clips.</span></label>
+  </div>
+
+  <h3 style="margin:24px 0 4px">Detection zone</h3>
+  <p class="hint" style="margin:0 0 10px">Draw around the area that matters (your drive, not the street). Something counts when its feet are inside. Leave empty to use the whole picture.</p>
+  <input type="hidden" name="zone" value="{{ cam.zone|tojson if cam.zone else '' }}" data-zone-input>
+  <div class="zone-editor" data-zone>
+    {% if has_picture %}<img src="/api/camera/{{ slug }}/snapshot.jpg" alt="Current picture from {{ cam.name }}" onerror="this.style.opacity=.15">{% endif %}
+    <svg viewBox="0 0 1000 562.5" preserveAspectRatio="none"></svg>
+    <span class="hint-overlay">{{ 'Click to add corners, drag to move them' if has_picture else 'Save the camera first to draw on its picture' }}</span>
+  </div>
+  <div class="row" style="margin-top:8px"><button type="button" class="sm" data-zone-undo>Remove last corner</button><button type="button" class="sm ghost" data-zone-clear>Use the whole picture</button></div>
+
+  <h3 style="margin:24px 0 2px">Options</h3>
+  <div>
+    {% for name, label, hint, on in [
+      ('enabled', 'Camera on', 'Paused cameras keep their recordings but stop watching.', cam.enabled),
+      ('record', 'Record clips', 'Save a video of each event, including the seconds before it.', cam.record),
+      ('face_recognition', 'Recognise faces', 'Name the people you have added on the Faces page. Switch off for cameras too far away.', cam.face_recognition),
+      ('notify', 'Send alerts', "Send this camera's events to Home Assistant and your webhook.", cam.notify)] %}
+    <label class="toggle-row"><span class="t">{{ label }}<small>{{ hint }}</small></span>
+      <span class="switch"><input type="checkbox" name="{{ name }}" {{ 'checked' if on }}><i></i></span></label>
+    {% endfor %}
+  </div>
+  <div class="form-actions">
+    <button class="primary">{{ 'Save changes' if slug else 'Add camera' }}</button>
+    <a class="btn ghost" href="/settings/cameras">Cancel</a>
+  </div>
+</form>
+{% if slug %}
+<form class="panel" method="post" action="/settings/cameras/{{ slug }}/delete" onsubmit="return confirm('Remove {{ cam.name }}? Its recordings stay until they get old enough to be cleared.')">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row"><div><h3>Remove this camera</h3><p class="muted small" style="margin:2px 0 0">Stops watching and removes it from HomeWatch. Recordings are kept.</p></div>
+    <span class="spacer"></span><button class="danger">Remove camera</button></div>
+</form>
+{% endif %}
+<script src="{{ url_for('static', filename='settings.js') }}?v={{ version }}"></script>
+{% endblock %}

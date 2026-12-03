@@ -1,9 +1,13 @@
 {% extends "base.html" %}
-{% block body %}
-<form method="post" class="login card">
-  <h1>● HomeWatch</h1>
-  <label>Username <input name="username" autocomplete="username" required></label>
-  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-  <button>Log in</button>
-</form>
+{% block title %}Sign in · {% endblock %}
+{% block public %}
+<div class="login-wrap">
+  <form method="post" class="login">
+    <span class="brand"><span class="lens" aria-hidden="true"></span>{{ ui.title }}</span>
+    {% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash bad">{{ m }}</div>{% endfor %}{% endwith %}
+    <label class="field">Username <input name="username" autocomplete="username" required autofocus></label>
+    <label class="field">Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="primary">Sign in</button>
+  </form>
+</div>
 {% endblock %}

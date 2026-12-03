@@ -1,36 +1,57 @@
 {% extends "base.html" %}
-{% block title %}Event {{ ev.id }} · HomeWatch{% endblock %}
+{% block actions %}
+<a class="btn sm icon-only" {% if newer %}href="/events/{{ newer }}"{% endif %} title="Newer event" aria-label="Newer event" style="{{ '' if newer else 'opacity:.4;pointer-events:none' }}"><svg class="icon sm"><use href="#i-left"/></svg></a>
+<a class="btn sm icon-only" {% if older %}href="/events/{{ older }}"{% endif %} title="Older event" aria-label="Older event" style="{{ '' if older else 'opacity:.4;pointer-events:none' }}"><svg class="icon sm"><use href="#i-right"/></svg></a>
+{% endblock %}
 {% block body %}
-<div class="card">
-  <h2>{{ ev.camera }} <span class="muted small">{{ ev.started|dt }} · {{ ev|dur }}</span></h2>
-  {% if ev.clip %}
-    <video controls playsinline preload="metadata" poster="/media/snapshot/{{ ev.id }}" src="/media/clip/{{ ev.id }}"></video>
-    <p><a href="/media/clip/{{ ev.id }}" download="event-{{ ev.id }}.mp4">Download clip</a></p>
-  {% elif ev.snapshot %}<img class="full" src="/media/snapshot/{{ ev.id }}" alt="">{% endif %}
-  <div class="tags">
-    {% for p in ev.people %}<span class="tag known">{{ p }}</span>{% endfor %}
-    {% for l in ev.labels %}<span class="tag">{{ l }}</span>{% endfor %}
-    <span class="muted small">peak confidence {{ '%.0f'|format(ev.max_confidence * 100) }}%</span>
+{% set cat = ev.labels|category %}
+<div class="event-view">
+  <div>
+    {% if ev.clip %}
+      <video controls autoplay muted playsinline preload="metadata" poster="/media/snapshot/{{ ev.id }}" src="/media/clip/{{ ev.id }}"></video>
+    {% elif ev.snapshot %}<img class="full" src="/media/snapshot/{{ ev.id }}" alt="Event picture">
+    {% else %}<div class="empty">This event has no recording.</div>{% endif %}
   </div>
+  <aside class="panel">
+    <div class="panel-head"><h2>{{ (ev.people|join(', ')) or ('Unknown person' if ev.unknown_faces else (ev.labels|join(', ') or 'Activity'))|capitalize }}</h2>
+      <i class="swatch c-{{ 'unknown' if ev.unknown_faces and not ev.people else cat }}"></i></div>
+    <dl class="facts">
+      <dt>Camera</dt><dd>{% if cam_slug %}<a href="/camera/{{ cam_slug }}">{{ ev.camera }}</a>{% else %}{{ ev.camera }}{% endif %}</dd>
+      <dt>When</dt><dd>{{ ev.started|day }}, {{ ev.started|time }}</dd>
+      <dt>Length</dt><dd>{{ ev|dur }}</dd>
+      <dt>Certainty</dt><dd>{{ '%.0f'|format(ev.max_confidence * 100) }}% at its clearest</dd>
+    </dl>
+    <div class="tags" style="margin:14px 0">
+      {% for p in ev.people %}<span class="tag known">{{ p }}</span>{% endfor %}
+      {% if ev.unknown_faces %}<span class="tag unknown">{{ ev.unknown_faces }} unknown face{{ 's' if ev.unknown_faces > 1 }}</span>{% endif %}
+      {% for l in ev.labels %}<span class="tag {{ [l]|category }}">{{ l }}</span>{% endfor %}
+    </div>
+    <div class="row">
+      <form method="post" action="/events/{{ ev.id }}/star"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="sm {{ 'primary' if ev.starred }}" title="Starred events are never deleted automatically"><svg class="icon sm"><use href="#i-star"/></svg>{{ 'Starred' if ev.starred else 'Star' }}</button></form>
+      {% if ev.clip %}<a class="btn sm" href="/media/clip/{{ ev.id }}?download=1"><svg class="icon sm"><use href="#i-download"/></svg>Download</a>{% endif %}
+      <a class="btn sm ghost" href="/timeline?date={{ ev.started|ymd }}">Timeline</a>
+    </div>
+    <form method="post" action="/events/{{ ev.id }}/delete" onsubmit="return confirm('Delete this event and its clip?')" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft)">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="neighbour">
+      <button class="danger sm"><svg class="icon sm"><use href="#i-trash"/></svg>Delete event</button></form>
+  </aside>
 </div>
 {% if unknown %}
-<h2>Unknown faces in this event</h2>
-<p class="muted">Name someone to have them recognised in future.</p>
-<section class="grid faces">
+<h2 style="margin:26px 0 4px">Unknown faces in this event</h2>
+<p class="muted" style="margin-bottom:12px">Name someone once and HomeWatch recognises them from then on.</p>
+<section class="faces">
 {% for u in unknown %}
-  <div class="card face">
-    <img src="/media/unknown/{{ u.id }}" alt="">
+  <div class="face">
+    <img src="/media/unknown/{{ u.id }}" alt="Unknown face">
     <form method="post" action="/faces/unknown/{{ u.id }}/enrol">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input name="name" list="known" placeholder="Name" required>
-      <button>Save</button>
+      <input name="name" list="known" placeholder="Name" required aria-label="Name">
+      <button class="primary sm">Save</button>
     </form>
   </div>
 {% endfor %}
 </section>
 <datalist id="known">{% for p in known_people %}<option>{{ p }}</option>{% endfor %}</datalist>
 {% endif %}
-<form method="post" action="/events/{{ ev.id }}/delete" onsubmit="return confirm('Delete this event and its clip?')">
-  <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Delete event</button>
-</form>
 {% endblock %}

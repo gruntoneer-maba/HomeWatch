@@ -1,27 +1,64 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ ui.theme if ui.theme in ('dark','light') else 'dark' }}" data-theme-pref="{{ ui.theme }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}HomeWatch{% endblock %}</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<meta name="color-scheme" content="dark light">
+<title>{% block title %}{{ page_title|default('') }}{% endblock %}{{ ' · ' if page_title is defined }}{{ ui.title }}</title>
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
+<script>
+// Theme before paint: saved choice in this browser wins over the server default.
+(function(){var r=document.documentElement,p=r.dataset.themePref,t=null;try{t=localStorage.getItem("hw-theme")}catch(e){}
+ if(!t)t=p==="auto"?(matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"):(p==="light"?"light":"dark");r.dataset.theme=t})();
+</script>
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
+{% include "_icons.html" %}
 {% if session.user %}
-<header>
-  <a class="brand" href="/">● HomeWatch</a>
-  <nav>
-    <a href="/" class="{{ 'on' if request.path == '/' }}">Live</a>
-    <a href="/events" class="{{ 'on' if request.path.startswith('/events') }}">Events</a>
-    <a href="/faces" class="{{ 'on' if request.path.startswith('/faces') }}">Faces</a>
-    <a href="/cameras/find" class="{{ 'on' if request.path.startswith('/cameras') }}">Add camera</a>
-    <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link">Log out</button></form>
-  </nav>
-</header>
+<div class="app">
+  <aside class="rail" id="rail">
+    <a class="brand" href="/"><span class="lens" aria-hidden="true"></span>{{ ui.title }}</a>
+    {% set p = request.path %}
+    <a class="nav {{ 'on' if p == '/' }}" href="/"><svg class="icon"><use href="#i-dash"/></svg>Dashboard</a>
+    <a class="nav {{ 'on' if p.startswith('/live') or p.startswith('/camera/') }}" href="/live"><svg class="icon"><use href="#i-live"/></svg>Live view</a>
+    <a class="nav {{ 'on' if p.startswith('/timeline') }}" href="/timeline"><svg class="icon"><use href="#i-timeline"/></svg>Timeline</a>
+    <a class="nav {{ 'on' if p.startswith('/events') }}" href="/events"><svg class="icon"><use href="#i-events"/></svg>Events</a>
+    <a class="nav {{ 'on' if p.startswith('/faces') }}" href="/faces"><svg class="icon"><use href="#i-faces"/></svg>Faces
+      {% if unknown_to_review %}<span class="count" title="Unknown faces to review">{{ unknown_to_review }}</span>{% endif %}</a>
+    <div class="group">Manage</div>
+    <a class="nav {{ 'on' if p.startswith('/settings/cameras') }}" href="/settings/cameras"><svg class="icon"><use href="#i-cctv"/></svg>Cameras</a>
+    <a class="nav {{ 'on' if p.startswith('/cameras/find') }}" href="/cameras/find"><svg class="icon"><use href="#i-plus"/></svg>Add camera</a>
+    <a class="nav {{ 'on' if p.startswith('/settings') and not p.startswith('/settings/cameras') and not p.startswith('/settings/system') }}" href="/settings/general"><svg class="icon"><use href="#i-gear"/></svg>Settings</a>
+    <a class="nav {{ 'on' if p.startswith('/settings/system') }}" href="/settings/system"><svg class="icon"><use href="#i-chip"/></svg>System</a>
+    <div class="foot">
+      <span class="health"><span class="dot {{ 'online' if cams_online == cams_enabled and cams_enabled else ('reconnecting' if cams_enabled else 'offline') }}"></span>
+        {{ cams_online }} of {{ cams_enabled }} camera{{ '' if cams_enabled == 1 else 's' }} online</span>
+      <span>Version {{ version }}</span>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <button class="ghost icon-only menu-btn" type="button" aria-label="Menu" data-menu><svg class="icon"><use href="#i-menu"/></svg></button>
+      <h1>{% block heading %}{{ page_title|default('') }}{% endblock %}</h1>
+      {% block actions %}{% endblock %}
+      <span class="clock" data-clock data-24h="{{ 1 if ui.clock_24h else 0 }}"></span>
+      <button class="ghost icon-only" type="button" aria-label="Switch light or dark theme" title="Light / dark" data-theme-toggle>
+        <svg class="icon"><use href="#i-sun"/></svg></button>
+      <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="ghost icon-only" aria-label="Sign out" title="Sign out"><svg class="icon"><use href="#i-logout"/></svg></button></form>
+    </header>
+    <main class="content {% block content_class %}{% endblock %}">
+      {% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}<div class="flash {{ 'bad' if cat == 'error' }}">{{ m }}</div>{% endfor %}{% endwith %}
+      {% block body %}{% endblock %}
+    </main>
+  </div>
+</div>
+<div class="toasts" id="toasts" aria-live="polite" data-last="{{ last_event_id }}"></div>
+<script src="{{ url_for('static', filename='app.js') }}?v={{ version }}"></script>
+{% else %}
+{% block public %}{% endblock %}
 {% endif %}
-<main>
-{% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash">{{ m }}</div>{% endfor %}{% endwith %}
-{% block body %}{% endblock %}
-</main>
+{% block scripts %}{% endblock %}
 </body>
 </html>

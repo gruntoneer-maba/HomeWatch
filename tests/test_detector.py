@@ -38,3 +38,65 @@ def test_zone():
     assert in_zone(inside, zone, (100, 100))
     assert not in_zone(outside, zone, (100, 100))
     assert in_zone(outside, None, (100, 100))
+
+
+def _fake_ort(monkeypatch, fail_on=()):
+    """A stand-in for onnxruntime: DirectML 'available'; selected providers can be made to fail."""
+    import sys
+    import types
+
+    calls = []
+
+    class Session:
+        def __init__(self, path, opts=None, providers=None):
+            calls.append(list(providers))
+            self.providers = providers
+
+        def get_inputs(self):
+            return [types.SimpleNamespace(name="images")]
+
+        def get_providers(self):
+            return self.providers
+
+        def run(self, _out, feeds):
+            if self.providers[0] in fail_on:
+                raise RuntimeError(f"{self.providers[0]} broke")
+            assert feeds["images"].shape == (1, 3, 640, 640)
+            raw = np.zeros((1, 8400, 85), np.float32)
+            raw[0, 0, :5] = [0, 0, 2, 2, 0.9]
+            raw[0, 0, 5] = 0.9
+            return [raw]
+
+    fake = types.SimpleNamespace(
+        get_available_providers=lambda: ["DmlExecutionProvider", "CPUExecutionProvider"],
+        SessionOptions=lambda: types.SimpleNamespace(), ExecutionMode=types.SimpleNamespace(ORT_SEQUENTIAL=0),
+        InferenceSession=Session)
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake)
+    return calls
+
+
+def test_gpu_detector_picks_directml(monkeypatch):
+    from homewatch.detector import make_detector
+
+    calls = _fake_ort(monkeypatch)
+    d = make_detector("m.onnx", "auto")
+    assert d.device == "GPU (DirectML)" and calls == [["DmlExecutionProvider", "CPUExecutionProvider"]]
+    assert d.detect(np.zeros((360, 640, 3), np.uint8))[0].label == "person"
+    assert make_detector("m.onnx", "cpu").device == "CPU"
+    assert make_detector("m.onnx", "nonsense").device == "GPU (DirectML)"
+
+
+def test_broken_gpu_falls_back_to_processor(monkeypatch):
+    from homewatch.detector import make_detector
+
+    calls = _fake_ort(monkeypatch, fail_on=("DmlExecutionProvider",))
+    d = make_detector("m.onnx", "directml")
+    assert d.device == "CPU" and calls[-1] == ["CPUExecutionProvider"]
+
+
+def test_broken_onnxruntime_falls_back_to_opencv(monkeypatch):
+    import homewatch.detector as det
+
+    _fake_ort(monkeypatch, fail_on=("DmlExecutionProvider", "CPUExecutionProvider"))
+    monkeypatch.setattr(det, "YoloxDetector", lambda path, use_cuda=False: type("D", (), {})())
+    assert det.make_detector("m.onnx", "auto").device == "OpenCV (CPU)"

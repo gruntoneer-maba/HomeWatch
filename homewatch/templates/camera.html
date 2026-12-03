@@ -1,15 +1,32 @@
 {% extends "base.html" %}
-{% block title %}{{ cam.name }} · HomeWatch{% endblock %}
+{% block actions %}
+<a class="btn sm" href="/api/camera/{{ cam.slug }}/snapshot.jpg?download=1"><svg class="icon sm"><use href="#i-camera-shot"/></svg>Save picture</a>
+<a class="btn sm" href="/settings/cameras/{{ cam.slug }}"><svg class="icon sm"><use href="#i-sliders"/></svg>Camera settings</a>
+{% endblock %}
 {% block body %}
-<div class="card cam camfull">
-  <div class="camhead"><strong>{{ cam.name }}</strong><span class="status {{ status }}">{{ status }}</span></div>
-  <img class="full" data-live="stream" data-slug="{{ cam.slug }}" alt="{{ cam.name }} live">
-  <p class="livenote muted small" hidden>All live-video slots are in use (they're shared by everyone watching),
-    so this shows a picture every second instead. Close another live view to get smooth video back.</p>
+<div class="event-view">
+  <div>
+    <img class="full" data-live="stream" data-slug="{{ cam.slug }}" alt="{{ cam.name }} live" style="aspect-ratio:16/9;object-fit:contain">
+    <p class="livenote muted small" hidden>All live-video slots are in use (they're shared by everyone watching),
+      so this shows a picture every second instead. Close another live view to get smooth video back.</p>
+  </div>
+  <div class="panel">
+    <div class="panel-head"><h2>Status</h2><span class="status"><span class="dot {{ 'rec' if worker and worker.event else status }}"></span>{{ 'Recording' if worker and worker.event else status|capitalize }}</span></div>
+    <dl class="facts">
+      <dt>Events today</dt><dd><a href="/events?camera={{ cam.name|urlencode }}">{{ today_n }}</a></dd>
+      <dt>Frame rate</dt><dd>{{ fps }} fps</dd>
+      <dt>Looks for</dt><dd>{{ cam.objects|join(', ') }}</dd>
+      <dt>Faces</dt><dd>{{ 'Recognised' if cam.face_recognition else 'Off' }}</dd>
+      <dt>Recording</dt><dd>{{ 'Clips of each event' if cam.record else 'Off (pictures only)' }}</dd>
+      <dt>Alerts</dt><dd>{{ 'Sent to Home Assistant' if cam.notify else 'Off' }}</dd>
+      <dt>Zone</dt><dd>{{ 'Only inside the drawn zone' if cam.zone else 'Whole picture' }}</dd>
+    </dl>
+    <div class="row" style="margin-top:14px"><a class="btn sm" href="/timeline">Timeline</a><a class="btn sm" href="/live">Live view</a></div>
+  </div>
 </div>
-<h2>Recent events from {{ cam.name }} <a class="small" href="/events?camera={{ cam.name|urlencode }}">see all →</a></h2>
-<section class="grid events">
-{% for ev in events %}{% include "_event_card.html" %}{% else %}<p class="muted">Nothing yet.</p>{% endfor %}
+<h2 style="margin:24px 0 12px">Recent events</h2>
+<section class="evgrid">
+{% for ev in events %}{% include "_event_card.html" %}{% else %}<p class="muted">Nothing recorded from this camera yet.</p>{% endfor %}
 </section>
-<script src="{{ url_for('static', filename='live.js') }}"></script>
+<script src="{{ url_for('static', filename='live.js') }}?v={{ version }}"></script>
 {% endblock %}

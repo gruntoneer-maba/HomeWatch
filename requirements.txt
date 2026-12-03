@@ -5,3 +5,8 @@ waitress>=3.0
 pyyaml>=6.0
 requests>=2.31
 paho-mqtt>=2.0
+psutil>=5.9
+# Object detection on the graphics card: DirectML works with any DirectX 12 GPU on Windows
+# (NVIDIA, AMD, Intel); elsewhere the standard build runs on the CPU (or CUDA with onnxruntime-gpu).
+onnxruntime-directml>=1.18; sys_platform == "win32"
+onnxruntime>=1.18; sys_platform != "win32"

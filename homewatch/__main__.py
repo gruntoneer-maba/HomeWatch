@@ -6,6 +6,7 @@ import logging
 import signal
 import sys
 
+from . import restart
 from .app import HomeWatch
 from .config import load_config, login_configured
 from .web import create_app
@@ -23,7 +24,10 @@ def main(argv=None):
         sys.exit("Set web.password (8+ characters) in the config before starting - "
                  "this app shows your cameras, so it must not run without a login.")
 
+    if restart.is_restart():
+        restart.wait_until_free(cfg.web.host, cfg.web.port)
     hw = HomeWatch(cfg)
+    hw.restart = restart.make_restarter(hw)
     hw.start()
     app = create_app(hw)
 

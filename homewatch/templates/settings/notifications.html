@@ -1,0 +1,35 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<form class="panel" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2 class="section-title">Home Assistant over MQTT</h2>
+  <p class="muted">Each camera appears in Home Assistant by itself, with motion, person and unknown-face sensors and a snapshot camera.
+    {% if m.enabled %}<br><span class="status"><span class="dot {{ 'online' if connected else 'reconnecting' }}"></span>{{ 'Connected to the broker' if connected else 'Not connected to the broker yet' }}</span>{% endif %}</p>
+  <label class="toggle-row"><span class="t">Send to Home Assistant<small>Needs an MQTT broker, such as the Mosquitto add-on.</small></span>
+    <span class="switch"><input type="checkbox" name="mqtt_enabled" {{ 'checked' if m.enabled }}><i></i></span></label>
+  <div class="form-grid" style="margin-top:6px">
+    <label class="field">Broker address <input name="mqtt_host" value="{{ m.host }}" placeholder="192.168.1.10"></label>
+    <label class="field">Port <input name="mqtt_port" type="number" value="{{ m.port }}" min="1" max="65535"></label>
+    <label class="field">Username <input name="mqtt_username" value="{{ m.username or '' }}" autocomplete="off"></label>
+    <label class="field">Password <input name="mqtt_password" type="password" autocomplete="new-password" placeholder="{{ 'Saved - leave blank to keep' if m.password else '' }}"></label>
+  </div>
+  <details style="margin-top:14px"><summary class="small muted" style="cursor:pointer">Advanced</summary>
+    <div class="form-grid" style="margin-top:12px">
+      <label class="field">Topic prefix <input name="base_topic" value="{{ m.base_topic }}"><span class="hint">Events go to &lt;prefix&gt;/&lt;camera&gt;/event</span></label>
+      <label class="field">Discovery prefix <input name="discovery_prefix" value="{{ m.discovery_prefix }}"><span class="hint">Leave as homeassistant unless you changed it in Home Assistant.</span></label>
+    </div>
+    <label class="check" style="margin-top:12px"><input type="checkbox" name="publish_snapshots" {{ 'checked' if m.publish_snapshots }}><span>Send event pictures<small>Lets Home Assistant show the latest picture and attach it to phone alerts.</small></span></label>
+  </details>
+
+  <h2 class="section-title" style="margin-top:28px">Webhook</h2>
+  <p class="muted">Also send every event as JSON to a web address, such as a Home Assistant webhook trigger.</p>
+  <label class="toggle-row"><span class="t">Send to a webhook</span><span class="switch"><input type="checkbox" name="webhook_enabled" {{ 'checked' if w.enabled }}><i></i></span></label>
+  <label class="field">Address <input name="webhook_url" value="{{ w.url }}" placeholder="http://homeassistant.local:8123/api/webhook/homewatch" spellcheck="false" autocomplete="off"></label>
+  <div class="form-actions"><button class="primary">Save changes</button></div>
+</form>
+<form class="panel" method="post" action="/settings/notifications/test">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row"><div><h3>Send a test alert</h3><p class="muted small" style="margin:2px 0 0">Checks that Home Assistant or your webhook receives HomeWatch's alerts.</p></div>
+  <span class="spacer"></span><button>Send test</button></div>
+</form>
+{% endblock %}

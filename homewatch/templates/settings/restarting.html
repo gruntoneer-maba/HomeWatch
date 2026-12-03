@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="empty" style="max-width:520px;margin:10vh auto">
+  <h3>Restarting HomeWatch</h3>
+  <p>{{ 'Moving your files to the new folders first. With lots of recordings this can take a few minutes.' if moving else 'This takes a few seconds.' }}
+    This page reloads by itself when HomeWatch is back.</p>
+  <p class="small faint">If you changed the port, open HomeWatch on port {{ port }}.</p>
+</div>
+<script>
+// Wait for a *new* copy of HomeWatch: the old one keeps answering while it finishes recordings.
+(function(){var old={{ boot|tojson }};
+ function poll(){fetch("/api/boot",{cache:"no-store"}).then(function(r){
+   if(r.status===401){location.href="/login";return}
+   return r.json().then(function(j){if(j.boot!==old)location.href="/settings/system";else setTimeout(poll,1500)})
+ }).catch(function(){setTimeout(poll,1500)})}
+ setTimeout(poll,2500)})();
+</script>
+{% endblock %}
