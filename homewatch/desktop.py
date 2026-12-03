@@ -200,12 +200,21 @@ def request_stop(root: Path) -> None:
 def watch_for_stop(root: Path, on_stop, interval: float = 1.0) -> threading.Thread:
     """Calls on_stop() once a stop request file appears (written by `HomeWatch.exe --stop`)."""
     flag = root / STOP_FILE
-    flag.unlink(missing_ok=True)
+    try:
+        flag.unlink(missing_ok=True)  # a leftover request from an earlier stop
+    except OSError:
+        pass
 
     def loop():
         while True:
             if flag.exists():
-                flag.unlink(missing_ok=True)
+                try:
+                    flag.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError:  # Windows: the writer still has the file open, try again shortly
+                    time.sleep(interval)
+                    continue
                 on_stop()
                 return
             time.sleep(interval)
