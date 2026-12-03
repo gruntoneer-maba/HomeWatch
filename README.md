@@ -114,6 +114,17 @@ The tests use fake detectors, so they don't need the models.
 
 Face recognition is biometric processing. In Ireland and across the EU, a camera that only covers your own property generally falls under GDPR's household exemption. If a camera captures a public footpath, a road or a neighbour's property, data-protection obligations can apply. Angle cameras or use `zone:` to keep public areas out, put up signage, and see the [Data Protection Commission's guidance on domestic CCTV](https://www.dataprotection.ie). Only enrol people who have agreed to it.
 
+## Opening HomeWatch from your phone safely
+
+HomeWatch serves plain HTTP. That's fine on the PC itself (`127.0.0.1`), but with `web: host: 0.0.0.0` your password and camera video cross your Wi-Fi unencrypted. Pick one of these:
+
+- **VPN (recommended, also works away from home).** Install [Tailscale](https://tailscale.com) or WireGuard on the HomeWatch machine and on your phone, then open `http://<the machine's VPN address>:8080`. The VPN encrypts everything, and nothing is exposed to the internet.
+- **HTTPS reverse proxy on your network.** Put [Caddy](https://caddyserver.com) in front of HomeWatch, for example with a `Caddyfile` of `homewatch.lan { tls internal; reverse_proxy 127.0.0.1:8080 }`, and keep HomeWatch itself on `127.0.0.1`. Install Caddy's local certificate on your phone once. If you use Home Assistant, its own reverse proxy or add-ons can do the same job.
+
+Don't forward HomeWatch's port on your router.
+
+Built-in protections: after 5 wrong passwords from one address, sign-in is locked for 30 seconds, and the lock doubles with each further miss up to 15 minutes. Changing or resetting the password signs out every existing session. Behind a reverse proxy all requests come from the proxy's address, so a lockout applies to everyone for that time.
+
 ## Security and disclaimer
 
 HomeWatch is provided **as is**, without warranty of any kind, under the [MIT licence](LICENSE). Use it at your own risk.

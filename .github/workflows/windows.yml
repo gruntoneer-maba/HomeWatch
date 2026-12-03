@@ -27,9 +27,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
           cache: pip
@@ -106,7 +106,7 @@ jobs:
           $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
           "## HomeWatch for Windows $env:APP_VERSION`nInstaller: $size MB, installed, ran and uninstalled cleanly." >> $env:GITHUB_STEP_SUMMARY
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: HomeWatch-Setup-${{ env.APP_VERSION }}
           path: dist/HomeWatch-Setup-*.exe
@@ -119,13 +119,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           pattern: HomeWatch-Setup-*
           merge-multiple: true
       - name: Version
         run: echo "APP_VERSION=$(ls HomeWatch-Setup-*.exe | sed -E 's/HomeWatch-Setup-(.*)\.exe/\1/')" >> "$GITHUB_ENV"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: v${{ env.APP_VERSION }}
           target_commitish: ${{ github.sha }}
@@ -133,6 +133,8 @@ jobs:
           make_latest: true
           files: HomeWatch-Setup-*.exe
           body: |
+            Built from commit ${{ github.sha }} by this repository's "Windows app" workflow. The detection models are checked against pinned SHA-256 fingerprints and ffmpeg against BtbN's published checksums.
+
             Download **HomeWatch-Setup-${{ env.APP_VERSION }}.exe** and run it. No administrator rights are needed.
 
             Windows may show "Windows protected your PC" because the installer isn't code-signed yet: click **More info**, then **Run anyway**.

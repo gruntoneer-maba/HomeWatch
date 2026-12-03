@@ -132,7 +132,17 @@ class Notifier:
                 if self.webhook:
                     requests.post(self.webhook.url, json=payload, timeout=5)
             except Exception as e:  # noqa: BLE001 - never let notifications kill the thread
-                log.warning("Notification failed: %s", e)
+                log.warning("Notification failed: %s", self._redact(e))
+
+    def _redact(self, err: Exception) -> str:
+        """Error text without the webhook address: Home Assistant webhook IDs are secrets."""
+        text = f"{type(err).__name__}: {err}"
+        if self.webhook and self.webhook.url:
+            text = text.replace(self.webhook.url, "<webhook url>")
+            webhook_id = self.webhook.url.rstrip("/").rsplit("/", 1)[-1]
+            if len(webhook_id) >= 8:
+                text = text.replace(webhook_id, "<webhook id>")
+        return text
 
     def close(self):
         self._stop.set()
