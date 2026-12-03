@@ -255,13 +255,3 @@ def test_folder_rules(tmp_path):
         assert "system folder" in safe_folder("/etc/homewatch", ["/"])[0]
         assert "inside /srv" in safe_folder("/srv")[0]
     assert safe_folder(str(tmp_path / "x"), [])[0] != "" or str(tmp_path).startswith(os.path.expanduser("~"))
-
-
-def test_back_redirects_stay_on_homewatch():
-    from homewatch.safety import safe_back
-
-    assert safe_back("http://hw.lan:8080/events?page=2", "hw.lan:8080", "/") == "/events?page=2"
-    assert safe_back("https://evil.example/phish", "hw.lan:8080", "/faces") == "/faces"
-    assert safe_back("//evil.example/x", "hw.lan:8080", "/faces") == "/faces"
-    assert safe_back(None, "hw.lan:8080", "/faces") == "/faces"
-    assert safe_back("http://hw.lan:8080/\\\\evil", "hw.lan:8080", "/") == "/"

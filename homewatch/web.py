@@ -22,7 +22,6 @@ from . import __version__, discovery
 from .app import HomeWatch
 from .config import DEFAULT_OBJECTS, CameraConfig, append_camera
 from .faces import Face
-from .safety import safe_back
 from .throttle import LoginThrottle
 
 MAX_LIVE_STREAMS = 8  # each open live view holds one of the server's 16 worker threads
@@ -229,7 +228,7 @@ def create_app(hw: HomeWatch) -> Flask:
         hw.store.set_starred(eid, not ev.get("starred"))
         if request.headers.get("Accept") == "application/json":
             return jsonify(starred=not ev.get("starred"))
-        return redirect(safe_back(request.referrer, request.host, url_for("event_detail", eid=eid)))
+        return redirect(url_for("event_detail", eid=eid))
 
     @app.post("/events/delete-many")
     @login_required
@@ -237,7 +236,7 @@ def create_app(hw: HomeWatch) -> Flask:
         ids = [int(i) for i in request.form.getlist("ids") if i.isdigit()][:500]
         n = sum(1 for i in ids if hw.delete_event(i))
         flash(f"Deleted {n} event{'s' if n != 1 else ''}")
-        return redirect(safe_back(request.referrer, request.host, url_for("events")))
+        return events()  # the form posts with the page's filters in its address, so the same list shows again
 
     @app.get("/faces")
     @login_required
@@ -266,6 +265,12 @@ def create_app(hw: HomeWatch) -> Flask:
         flash(f"Added {added} photo(s) for {name}" + (f"; {skipped} had no clear face" if skipped else ""))
         return redirect(url_for("faces"))
 
+    def _face_back(rec):
+        """Back to the event page if the form came from there (form field back=event), else Faces."""
+        if request.form.get("back") == "event" and rec and hw.store.get(rec["event_id"]):
+            return redirect(url_for("event_detail", eid=int(rec["event_id"])))
+        return redirect(url_for("faces"))
+
     @app.post("/faces/unknown/<int:fid>/enrol")
     @login_required
     def enrol_unknown(fid):
@@ -273,7 +278,7 @@ def create_app(hw: HomeWatch) -> Flask:
         name = request.form.get("name", "").strip()
         if not name:
             flash("Name is required")
-            return redirect(safe_back(request.referrer, request.host, url_for("faces")))
+            return _face_back(rec)
         img_path = data / "unknown_faces" / rec["image"]
         emb_path = img_path.with_suffix(".npy")
         crop = cv2.imread(str(img_path))
@@ -281,13 +286,14 @@ def create_app(hw: HomeWatch) -> Flask:
             abort(404)
         hw.facedb.add(name, Face((0, 0, crop.shape[1], crop.shape[0]), 1.0, np.load(emb_path), crop))
         flash(f"Saved as {name} - they'll be recognised from now on")
-        return redirect(safe_back(request.referrer, request.host, url_for("faces")))
+        return _face_back(rec)
 
     @app.post("/faces/unknown/<int:fid>/dismiss")
     @login_required
     def dismiss_unknown(fid):
+        rec = hw.store.get_unknown_face(fid)
         hw.store.delete_unknown_face(fid)
-        return redirect(safe_back(request.referrer, request.host, url_for("faces")))
+        return _face_back(rec)
 
     @app.post("/faces/sample/<int:fid>/delete")
     @login_required

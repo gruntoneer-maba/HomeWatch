@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block actions %}<a class="btn sm" href="/timeline"><svg class="icon sm"><use href="#i-timeline"/></svg>Timeline</a>{% endblock %}
 {% block body %}
-<form class="panel filters" method="get" style="margin-bottom:18px;padding:12px 14px">
+<form class="panel filters" method="get" action="/events" style="margin-bottom:18px;padding:12px 14px">
   <svg class="icon" style="color:var(--faint)"><use href="#i-search"/></svg>
   <select name="camera" aria-label="Camera"><option value="">All cameras</option>
     {% for c in cameras %}<option {{ 'selected' if args.camera == c.name }}>{{ c.name }}</option>{% endfor %}</select>
@@ -13,12 +13,12 @@
   <label class="check" style="align-items:center"><input type="checkbox" name="unknown" value="1" {{ 'checked' if args.unknown == '1' }}> Unknown faces</label>
   <label class="check" style="align-items:center"><input type="checkbox" name="starred" value="1" {{ 'checked' if args.starred == '1' }}> Starred</label>
   <button class="primary">Search</button>
-  {% if args %}<a class="btn ghost" href="/events">Clear</a>{% endif %}
+  {% if args and request.path == '/events' %}<a class="btn ghost" href="/events">Clear</a>{% endif %}
   <span class="spacer"></span>
   {% if events %}<button type="button" class="ghost" data-select>Select</button>{% endif %}
 </form>
 
-<form method="post" action="/events/delete-many" id="bulk" hidden>
+<form method="post" action="/events/delete-many{{ '?' ~ request.query_string.decode() if request.query_string }}" id="bulk" hidden>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="flash" style="justify-content:space-between"><span data-selcount>Choose events to delete</span>
     <span class="row"><button type="button" class="sm ghost" data-select-all>Select all on this page</button>
@@ -39,8 +39,8 @@
 {% endif %}
 <nav class="pagination">
   {% set q = args.to_dict() %}
-  <span>{% if page > 1 %}{% set _ = q.update(page=page-1) %}<a class="btn" href="?{{ q|urlencode }}"><svg class="icon sm"><use href="#i-left"/></svg>Newer</a>{% endif %}</span>
-  <span>{% if events|length == 48 %}{% set _ = q.update(page=page+1) %}<a class="btn" href="?{{ q|urlencode }}">Older<svg class="icon sm"><use href="#i-right"/></svg></a>{% endif %}</span>
+  <span>{% if page > 1 %}{% set _ = q.update(page=page-1) %}<a class="btn" href="/events?{{ q|urlencode }}"><svg class="icon sm"><use href="#i-left"/></svg>Newer</a>{% endif %}</span>
+  <span>{% if events|length == 48 %}{% set _ = q.update(page=page+1) %}<a class="btn" href="/events?{{ q|urlencode }}">Older<svg class="icon sm"><use href="#i-right"/></svg></a>{% endif %}</span>
 </nav>
 <script>
 (() => {

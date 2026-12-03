@@ -109,7 +109,8 @@ class CameraWorker(threading.Thread):
         self.motion = MotionDetector(cam.motion_threshold)
         self.preroll = PreRollBuffer(cfg.events.pre_roll_seconds, cam.record_fps)
         self.event: ActiveEvent | None = None
-        self._stop = threading.Event()
+        # not "_stop": threading.Thread has its own _stop() that join() calls on Python 3.12
+        self._halt = threading.Event()
         self._motion_state = False
         self._person_state = False
         self._overlay: tuple[float, list[Detection], list[Face]] = (0.0, [], [])
@@ -136,7 +137,7 @@ class CameraWorker(threading.Thread):
         every = max(1, round(self.cam.record_fps / self.cam.analysis_fps))
         n, last_seq = 0, -1
         try:
-            while not self._stop.is_set():
+            while not self._halt.is_set():
                 t0 = time.monotonic()
                 seq, frame = src.read()
                 self.status = "online" if getattr(src, "connected", True) else "reconnecting"
@@ -149,14 +150,14 @@ class CameraWorker(threading.Thread):
                     n += 1
                 elif self.event and time.time() - self.event.last_seen > self._post_roll + 10:
                     self._end_event(time.time())  # stream died mid-event
-                self._stop.wait(max(0.0, tick - (time.monotonic() - t0)))
+                self._halt.wait(max(0.0, tick - (time.monotonic() - t0)))
         finally:
             if self.event:
                 self._end_event(time.time())
             src.close()
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     @property
     def _post_roll(self) -> float:

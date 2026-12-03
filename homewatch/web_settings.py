@@ -20,7 +20,7 @@ from flask import Response, abort, flash, jsonify, redirect, render_template, re
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import __version__, discovery
-from .safety import safe_back, safe_folder
+from .safety import safe_folder
 from .config import DEVICES, LAYOUTS, CameraConfig, config_dict
 from .detector import COCO_CLASSES
 
@@ -113,9 +113,6 @@ def register_settings(app, hw, h):
     if not hasattr(hw, "restart_needed"):
         hw.restart_needed = set()
     hw.pending_moves = getattr(hw, "pending_moves", [])
-
-    def back(default_endpoint: str, **kw) -> str:
-        return safe_back(request.referrer, request.host, url_for(default_endpoint, **kw))
 
     def own_roots() -> list[str]:
         """HomeWatch's own folders are always allowed (e.g. moving back to the default)."""
@@ -232,7 +229,7 @@ def register_settings(app, hw, h):
                 hw.add_camera(cam)
         except ValueError as e:
             flash(str(e), "error")
-            return redirect(back("settings_cameras"))
+            return redirect(url_for("settings_camera", slug=old.slug) if old else url_for("settings_camera"))
         persist(f"Saved {cam.name}")
         return redirect(url_for("settings_cameras"))
 
@@ -497,7 +494,7 @@ def register_settings(app, hw, h):
     def settings_restart():
         if not hw.restart:
             flash("This copy of HomeWatch can't restart itself. Stop and start it the way you normally do", "error")
-            return redirect(back("settings_system"))
+            return redirect(url_for("settings_system"))
         moves, hw.pending_moves = list(hw.pending_moves), []
         hw.restart(moves)
         return render_template("settings/restarting.html", page_title="Restarting", moving=bool(moves),

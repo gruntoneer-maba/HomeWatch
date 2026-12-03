@@ -1,9 +1,8 @@
-"""Guards for values that come from the browser: folders chosen in Settings, and 'go back' redirects."""
+"""Guards for folders chosen on the Settings page."""
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from urllib.parse import urlsplit
 
 # Folders HomeWatch must never store recordings in, even if a signed-in user asks.
 _SYSTEM_LINUX = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/run", "/sbin",
@@ -42,12 +41,14 @@ def storage_roots(extra: list[str] | None = None) -> list[str]:
         roots |= {"/home", "/srv", "/mnt", "/media", "/opt", "/data", "/var/lib", "/app"}
     roots.add(str(Path.home()))
     roots |= set(extra or [])
-    return sorted({os.path.normcase(os.path.realpath(r)) for r in roots if r})
-
-
-def _inside(path: str, root: str) -> bool:
-    root = root.rstrip("\\/")
-    return path == root or path.startswith(root + os.sep)
+    out = set()
+    for r in roots:
+        if r:
+            p = os.path.realpath(r)
+            if os.name == "nt" and len(p) > 1 and p[1] == ":":
+                p = p[0].upper() + p[1:]
+            out.add(p)
+    return sorted(out)
 
 
 def safe_folder(raw: str, extra_roots: list[str] | None = None) -> tuple[str, str]:
@@ -64,35 +65,27 @@ def safe_folder(raw: str, extra_roots: list[str] | None = None) -> tuple[str, st
     if not os.path.isabs(expanded):
         return f"Use a full folder path, for example {example}.", ""
     real = os.path.realpath(os.path.normpath(expanded))
-    path = os.path.normcase(real)          # case-insensitive comparisons on Windows
-    roots = storage_roots(extra_roots)
-    if not any(_inside(path, r) for r in roots):
-        return (f"Choose a folder on a data drive or in your user folder, for example {example}.", "")
-    if any(_inside(path, s) for s in _system_dirs()):
-        return "That's a system folder. Choose a folder for your own files.", ""
-    if path in roots and os.name != "nt" and path in ("/home", "/srv", "/mnt", "/media", "/opt", "/var/lib"):
-        return f"Choose a folder inside {path}, for example {path}{os.sep}homewatch.", ""
-    path = real
+    if os.name == "nt" and len(real) > 1 and real[1] == ":":
+        real = real[0].upper() + real[1:]
+    for root in storage_roots(extra_roots):
+        prefix = root.rstrip("\\/") + os.sep
+        if real.startswith(prefix) or real + os.sep == prefix:
+            return _check_and_create(real, example)
+    return f"Choose a folder on a data drive or in your user folder, for example {example}.", ""
+
+
+def _check_and_create(real: str, example: str) -> tuple[str, str]:
+    for system in _system_dirs():
+        if os.path.normcase(real).startswith(system.rstrip("\\/") + os.sep) or os.path.normcase(real) == system:
+            return "That's a system folder. Choose a folder for your own files.", ""
+    if os.name != "nt" and real in ("/home", "/srv", "/mnt", "/media", "/opt", "/var/lib"):
+        return f"Choose a folder inside {real}, for example {real}{os.sep}homewatch.", ""
     try:
-        os.makedirs(path, exist_ok=True)
-        probe = os.path.join(path, ".homewatch-write-test")
+        os.makedirs(real, exist_ok=True)
+        probe = os.path.join(real, ".homewatch-write-test")
         with open(probe, "w", encoding="utf-8") as f:
             f.write("ok")
         os.remove(probe)
     except OSError as e:
-        return f"HomeWatch can't write to {path}: {e.strerror or e}.", ""
-    return "", path
-
-
-def safe_back(referrer: str | None, host: str, default: str) -> str:
-    """Where to send the browser 'back' to: only a page on this HomeWatch, never another site."""
-    if not referrer:
-        return default
-    parts = urlsplit(referrer)
-    if parts.netloc and parts.netloc != host:
-        return default
-    path = parts.path or "/"
-    if not path.startswith("/") or path.startswith("//") or "\\" in path:
-        return default
-    return path + (f"?{parts.query}" if parts.query else "")
-
+        return f"HomeWatch can't write to {real}: {e.strerror or e}.", ""
+    return "", real
