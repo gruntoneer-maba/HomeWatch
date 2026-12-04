@@ -9,7 +9,7 @@ import threading
 import time
 import uuid
 
-from .config import CameraConfig, MqttConfig, WebhookConfig
+from .config import CameraConfig, EmailConfig, MqttConfig, WebhookConfig
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,11 @@ class MqttPublisher:
 class Notifier:
     """Fan-out of camera events. Runs on its own thread so slow networks never stall video."""
 
-    def __init__(self, mqtt_cfg: MqttConfig, webhook_cfg: WebhookConfig, cameras: list[CameraConfig]):
+    def __init__(self, mqtt_cfg: MqttConfig, webhook_cfg: WebhookConfig, cameras: list[CameraConfig],
+                 email_cfg: EmailConfig | None = None):
+        from .mailer import EmailAlerts
+
+        self.email = EmailAlerts(email_cfg or EmailConfig())
         self.mqtt = MqttPublisher(mqtt_cfg, cameras) if mqtt_cfg.enabled else None
         self.webhook = webhook_cfg if webhook_cfg.enabled and webhook_cfg.url else None
         self.q: queue.Queue = queue.Queue(maxsize=500)
@@ -107,8 +111,11 @@ class Notifier:
         self._t = threading.Thread(target=self._run, name="notifier", daemon=True)
         self._t.start()
 
-    def reconfigure(self, mqtt_cfg: MqttConfig, webhook_cfg: WebhookConfig, cameras: list[CameraConfig]):
-        """Apply new MQTT / webhook settings from the Settings page without a restart."""
+    def reconfigure(self, mqtt_cfg: MqttConfig, webhook_cfg: WebhookConfig, cameras: list[CameraConfig],
+                    email_cfg: EmailConfig | None = None):
+        """Apply new MQTT / webhook / email settings from the Settings page without a restart."""
+        if email_cfg is not None:
+            self.email.cfg = email_cfg
         old, self.mqtt = self.mqtt, None
         if old:
             try:
@@ -155,6 +162,7 @@ class Notifier:
                     fn(cam, kind, payload)
                 if not getattr(cam, "notify", True):
                     continue  # alerts switched off for this camera
+                self.email.offer(cam, kind, payload, snap)   # queued; sent on its own thread
                 if mqtt:
                     mqtt.event(cam, payload)
                     if snap:
@@ -177,5 +185,6 @@ class Notifier:
     def close(self):
         self._stop.set()
         self._t.join(timeout=2)
+        self.email.close()
         if self.mqtt:
             self.mqtt.close()

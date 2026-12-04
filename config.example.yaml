@@ -65,3 +65,17 @@ mqtt:
 webhook:
   enabled: false
   url: http://homeassistant.local:8123/api/webhook/homewatch
+
+# Email alerts (also under Settings > Email alerts in the web page)
+email:
+  enabled: false
+  provider: gmail                  # gmail, outlook, office365, yahoo, icloud, zoho, sendgrid, mailgun, brevo, ses, custom
+  host: smtp.gmail.com
+  port: 587
+  security: starttls               # starttls (587) | ssl (465) | none
+  username: you@gmail.com
+  password: ${SMTP_PASSWORD}       # an app password for Gmail, Yahoo, iCloud
+  recipients: [you@gmail.com]
+  alerts: [unknown_face]           # unknown_face, known_person, event_start
+  attach_picture: true
+  cooldown_minutes: 10

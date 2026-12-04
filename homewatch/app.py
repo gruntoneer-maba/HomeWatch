@@ -42,7 +42,7 @@ class HomeWatch:
         cfg.clips_path.mkdir(parents=True, exist_ok=True)
         self.store = EventStore(data / "homewatch.db")
         self.facedb = FaceDB(data / "faces.db", data / "known_faces", cfg.detection.face_match_threshold)
-        self.notifier = Notifier(cfg.mqtt, cfg.webhook, cfg.cameras)
+        self.notifier = Notifier(cfg.mqtt, cfg.webhook, cfg.cameras, cfg.email)
         self.source_factory = source_factory
         self._cam_lock = threading.Lock()
         self.workers: dict[str, CameraWorker] = {}
@@ -125,7 +125,7 @@ class HomeWatch:
         return True
 
     def reconfigure_notifications(self) -> None:
-        self.notifier.reconfigure(self.cfg.mqtt, self.cfg.webhook, self.cfg.cameras)
+        self.notifier.reconfigure(self.cfg.mqtt, self.cfg.webhook, self.cfg.cameras, self.cfg.email)
 
     # ------------------------------------------------------------------ events & storage
     def delete_event(self, event_id: int) -> bool:

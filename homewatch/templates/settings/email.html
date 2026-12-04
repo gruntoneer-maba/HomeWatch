@@ -1,0 +1,74 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<form class="panel" method="post" id="emailform">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2 class="section-title">Email alerts</h2>
+  <p class="muted">Get an email, with the picture, when the cameras see something you care about.
+    {% if em.enabled and sent %}<br><span class="status"><span class="dot online"></span>{{ sent }} email{{ '' if sent == 1 else 's' }} sent since HomeWatch started</span>{% endif %}
+    {% if last_error %}<br><span class="status" style="color:var(--bad)"><span class="dot offline"></span>Last email failed: {{ last_error }}</span>{% endif %}</p>
+  <label class="toggle-row"><span class="t">Send email alerts</span>
+    <span class="switch"><input type="checkbox" name="enabled" {{ 'checked' if em.enabled }}><i></i></span></label>
+
+  <h3 style="margin:18px 0 10px">Email service</h3>
+  <div class="form-grid">
+    <label class="field">Service
+      <select name="provider" data-provider>
+        {% for key, p in providers.items() %}<option value="{{ key }}" {{ 'selected' if em.provider == key }}
+          data-host="{{ p[1] }}" data-port="{{ p[2] }}" data-security="{{ p[3] }}" data-note="{{ p[4] }}">{{ p[0] }}</option>{% endfor %}
+      </select></label>
+    <label class="field">Mail server <input name="host" value="{{ em.host }}" placeholder="smtp.example.com" spellcheck="false" autocomplete="off"></label>
+    <label class="field">Port <input name="port" type="number" min="1" max="65535" value="{{ em.port }}"></label>
+    <label class="field">Security
+      <select name="security">
+        {% for v, l in [('starttls', 'STARTTLS (usually port 587)'), ('ssl', 'SSL/TLS (usually port 465)'), ('none', 'None (local relay only)')] %}
+        <option value="{{ v }}" {{ 'selected' if em.security == v }}>{{ l }}</option>{% endfor %}
+      </select></label>
+  </div>
+  <p class="hint" id="provider-note" style="margin:10px 0 0"></p>
+  <div class="form-grid" style="margin-top:14px">
+    <label class="field">Username <input name="username" value="{{ em.username }}" autocomplete="off" placeholder="you@gmail.com"></label>
+    <label class="field">Password or app password <input name="password" type="password" autocomplete="new-password"
+      placeholder="{{ 'Saved - leave blank to keep' if em.password else '' }}"></label>
+    <label class="field">From address <input name="sender" value="{{ em.sender }}" placeholder="Same as the username"><span class="hint">Most services only send from your own address.</span></label>
+  </div>
+
+  <h3 style="margin:22px 0 10px">Who and what</h3>
+  <label class="field">Send to <input name="recipients" value="{{ em.recipients|join(', ') }}" placeholder="me@example.com, partner@example.com">
+    <span class="hint">Up to 10 addresses, separated by commas.</span></label>
+  <div class="stack" style="margin-top:14px;gap:10px">
+    {% for key, label in kinds.items() %}
+    <label class="check"><input type="checkbox" name="alerts" value="{{ key }}" {{ 'checked' if key in em.alerts }}>
+      <span>{{ label }}{% if key == 'event_start' %}<small>Can be a lot of email for busy cameras: the cooldown below helps.</small>{% endif %}</span></label>
+    {% endfor %}
+    <label class="check"><input type="checkbox" name="attach_picture" {{ 'checked' if em.attach_picture }}><span>Include the picture</span></label>
+  </div>
+  <div class="form-grid" style="margin-top:14px">
+    <label class="field">Wait between emails
+      <div class="range-row" style="grid-template-columns:1fr 90px"><input type="number" name="cooldown_minutes" min="0" max="1440" step="1" value="{{ em.cooldown_minutes|round|int }}"><span class="muted">minutes</span></div>
+      <span class="hint">Per camera and alert type, so a busy driveway doesn't fill your inbox.</span></label>
+    <label class="field">HomeWatch address for links
+      <input name="link_base" value="{{ em.link_base }}" placeholder="{{ suggested_link or 'http://192.168.1.20:8080' }}" spellcheck="false">
+      <span class="hint">Adds a "see the event" link. Links only work on your home network (or over your VPN).</span></label>
+  </div>
+  <div class="form-actions"><button class="primary">Save changes</button></div>
+</form>
+<form class="panel" method="post" action="/settings/email/test">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row"><div><h3>Send a test email</h3><p class="muted small" style="margin:2px 0 0">Uses the saved settings. If it fails, the reason shows here.</p></div>
+  <span class="spacer"></span><button>Send test email</button></div>
+</form>
+<script>
+(() => {
+  const f = document.getElementById("emailform"), sel = f.querySelector("[data-provider]"), note = document.getElementById("provider-note");
+  const paint = (fill) => {
+    const o = sel.selectedOptions[0];
+    note.textContent = o.dataset.note || "";
+    if (fill && o.value !== "custom") {
+      f.host.value = o.dataset.host; f.port.value = o.dataset.port; f.security.value = o.dataset.security;
+    }
+  };
+  sel.addEventListener("change", () => paint(true));
+  paint(false);
+})();
+</script>
+{% endblock %}

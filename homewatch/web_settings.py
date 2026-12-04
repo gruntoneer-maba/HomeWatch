@@ -28,7 +28,8 @@ COMMON_OBJECTS = ["person", "car", "truck", "bus", "motorcycle", "bicycle", "dog
                   "horse", "backpack", "handbag", "suitcase", "umbrella"]
 SECTIONS = [("general", "General", "i-sliders"), ("cameras", "Cameras", "i-cctv"),
             ("detection", "Detection", "i-eye"), ("recording", "Recording & storage", "i-hdd"),
-            ("notifications", "Home Assistant & alerts", "i-bell"), ("access", "Sign-in & access", "i-shield"),
+            ("notifications", "Home Assistant & alerts", "i-bell"), ("email", "Email alerts", "i-mail"),
+            ("access", "Sign-in & access", "i-shield"),
             ("system", "System", "i-chip")]
 
 
@@ -427,6 +428,73 @@ def register_settings(app, hw, h):
         flash("Test alert sent. Check Home Assistant (MQTT topic homewatch/<camera>/event, or your webhook automation)")
         return redirect(url_for("settings_notifications"))
 
+    # ------------------------------------------------------------------ email
+    @app.route("/settings/email", methods=["GET", "POST"])
+    @login_required
+    def settings_email():
+        from . import mailer
+
+        em = cfg.email
+        if request.method == "POST":
+            f = request.form
+            provider = f.get("provider") if f.get("provider") in mailer.PROVIDERS else "custom"
+            security = f.get("security") if f.get("security") in mailer.SECURITY else "starttls"
+            host = f.get("host", "").strip()[:253]
+            if host and not re.fullmatch(r"[A-Za-z0-9.\-]+", host):
+                flash("The mail server should be a name like smtp.gmail.com", "error")
+                return redirect(url_for("settings_email"))
+            username = f.get("username", "").strip()[:254]
+            sender = f.get("sender", "").strip()[:254]
+            if sender and not mailer.valid_address(sender):
+                flash(f"{sender} doesn't look like an email address", "error")
+                return redirect(url_for("settings_email"))
+            to, bad = mailer.parse_recipients(f.get("recipients", ""))
+            if bad:
+                flash(f"These don't look like email addresses: {', '.join(bad[:3])}", "error")
+                return redirect(url_for("settings_email"))
+            link = f.get("link_base", "").strip()[:200]
+            if link and not link.lower().startswith(("http://", "https://")):
+                flash("The HomeWatch address must start with http:// or https://", "error")
+                return redirect(url_for("settings_email"))
+            pw = f.get("password", "")
+            enabled = "enabled" in f
+            if enabled and not (host and to):
+                flash("Fill in the mail server and at least one address to send to", "error")
+                enabled = False
+            cfg.email = replace(em, enabled=enabled, provider=provider, host=host,
+                                port=_f(f, "port", 1, 65535, 587, int), security=security, username=username,
+                                password=pw if pw else (em.password if username == em.username else ""),
+                                sender=sender, recipients=to,
+                                alerts=[k for k in mailer.KINDS if k in f.getlist("alerts")],
+                                attach_picture="attach_picture" in f,
+                                cooldown_minutes=_f(f, "cooldown_minutes", 0, 1440, 10),
+                                link_base=link)
+            hw.reconfigure_notifications()
+            persist("Email settings saved" + ("" if cfg.email.enabled else ". Email alerts are off"))
+            return redirect(url_for("settings_email"))
+        lan = _lan_address()
+        return page("email", em=em, providers=mailer.PROVIDERS, kinds=mailer.KINDS,
+                    suggested_link=f"http://{lan}:{cfg.web.port}" if lan else "",
+                    last_error=getattr(hw.notifier.email, "last_error", ""), sent=getattr(hw.notifier.email, "sent", 0))
+
+    @app.post("/settings/email/test")
+    @login_required
+    def settings_email_test():
+        from . import mailer
+
+        em = cfg.email
+        if not (em.host and em.recipients):
+            flash("Save the mail server and an address to send to first", "error")
+            return redirect(url_for("settings_email"))
+        cam = CameraConfig(name="HomeWatch", url="")
+        try:
+            mailer.send(em, mailer.build_message(em, "test", cam, {"time": time.time()}, None))
+        except Exception as e:  # noqa: BLE001 - shown to the user in words
+            flash(f"The test email wasn't sent: {mailer.explain(e, em)}", "error")
+            return redirect(url_for("settings_email"))
+        flash(f"Test email sent to {', '.join(em.recipients)}. Check the spam folder if it isn't there in a minute")
+        return redirect(url_for("settings_email"))
+
     # ------------------------------------------------------------------ access
     @app.route("/settings/access", methods=["GET", "POST"])
     @login_required
@@ -499,6 +567,7 @@ def register_settings(app, hw, h):
         d = config_dict(cfg)
         d["web"].update(password="", password_hash="", secret_key="")
         d["discovery"]["password"] = ""
+        d["email"]["password"] = ""
         if d["mqtt"].get("password"):
             d["mqtt"]["password"] = ""
         for c in d["cameras"]:
