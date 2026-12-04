@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="tl-bar">
+  <div class="date">
+    <a class="btn icon-only sm" href="/timeline?date={{ prev_day }}" aria-label="Previous day" data-day="-1"><svg class="icon sm"><use href="#i-left"/></svg></a>
+    <form method="get" action="/timeline"><input type="date" name="date" value="{{ day }}" onchange="this.form.submit()" aria-label="Day"></form>
+    {% if not is_today %}<a class="btn icon-only sm" href="/timeline?date={{ next_day }}" aria-label="Next day" data-day="1"><svg class="icon sm"><use href="#i-right"/></svg></a>
+    <a class="btn sm" href="/timeline">Today</a>{% endif %}
+  </div>
+  <div class="seg" role="group" aria-label="Zoom" data-zoom>
+    {% for h, l in [(24,'24 h'),(12,'12 h'),(6,'6 h'),(2,'2 h'),(1,'1 h')] %}<button type="button" data-hours="{{ h }}">{{ l }}</button>{% endfor %}
+  </div>
+  <div class="seg" role="group" aria-label="Show" data-filter>
+    <button type="button" data-cat="all" class="on">All</button>
+    <button type="button" data-cat="person"><i class="swatch c-person"></i>&nbsp;People</button>
+    <button type="button" data-cat="vehicle"><i class="swatch c-vehicle"></i>&nbsp;Vehicles</button>
+    <button type="button" data-cat="animal"><i class="swatch c-animal"></i>&nbsp;Animals</button>
+    <button type="button" data-cat="unknown"><i class="swatch c-unknown"></i>&nbsp;Unknown faces</button>
+    <button type="button" data-cat="starred"><svg class="icon sm"><use href="#i-star"/></svg>&nbsp;Starred</button>
+  </div>
+  <span class="spacer small muted" data-summary></span>
+</div>
+
+<div class="tl-player" data-player hidden>
+  <div data-media></div>
+  <div class="panel" style="padding:16px">
+    <div class="row" style="margin-bottom:10px"><h2 data-p-title></h2>
+      <span class="spacer"></span>
+      <button class="ghost sm icon-only" type="button" data-step="-1" title="Earlier event (←)" aria-label="Earlier event"><svg class="icon sm"><use href="#i-left"/></svg></button>
+      <button class="ghost sm icon-only" type="button" data-step="1" title="Later event (→)" aria-label="Later event"><svg class="icon sm"><use href="#i-right"/></svg></button>
+    </div>
+    <dl class="facts">
+      <dt>Camera</dt><dd data-p-camera></dd>
+      <dt>Time</dt><dd data-p-time></dd>
+      <dt>Length</dt><dd data-p-len></dd>
+    </dl>
+    <div class="tags" data-p-tags style="margin:12px 0"></div>
+    <div class="row">
+      <a class="btn sm primary" data-p-open>Open event</a>
+      <button class="btn sm" type="button" data-p-star><svg class="icon sm"><use href="#i-star"/></svg><span>Star</span></button>
+      <a class="btn sm ghost" data-p-download><svg class="icon sm"><use href="#i-download"/></svg>Download</a>
+    </div>
+  </div>
+</div>
+
+<div class="tl" data-tl data-date="{{ day }}" data-today="{{ 1 if is_today else 0 }}">
+  <div class="tl-empty">Loading the timeline…</div>
+</div>
+<p class="small faint" style="margin-top:10px">Drag to move along the day, choose an event to play it, and use ← → to step between events. Starred events are never deleted automatically.</p>
+<script src="{{ url_for('static', filename='timeline.js') }}?v={{ version }}"></script>
+{% endblock %}

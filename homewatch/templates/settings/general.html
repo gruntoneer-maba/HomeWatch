@@ -1,0 +1,27 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<form class="panel" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2 class="section-title">General</h2>
+  <p class="muted">How HomeWatch looks for everyone who signs in.</p>
+  <div class="form-grid" style="margin-top:16px">
+    <label class="field">Name <input name="title" value="{{ ui.title }}" maxlength="40"><span class="hint">Shown in the menu and the browser tab, e.g. "Home" or "Workshop".</span></label>
+    <label class="field">Theme
+      <select name="theme">{% for v, l in [('dark','Dark'),('light','Light'),('auto','Match the device')] %}<option value="{{ v }}" {{ 'selected' if ui.theme == v }}>{{ l }}</option>{% endfor %}</select>
+      <span class="hint">Each browser can still switch with the sun/moon button.</span></label>
+    <label class="field">Clock
+      <select name="clock_24h"><option value="1" {{ 'selected' if ui.clock_24h }}>24-hour (14:30)</option><option value="0" {{ 'selected' if not ui.clock_24h }}>12-hour (2:30 PM)</option></select></label>
+  </div>
+  <h3 style="margin:22px 0 10px">Live view</h3>
+  <div class="form-grid">
+    <label class="field">Starting layout
+      <select name="live_layout">{% for n in layouts %}<option value="{{ n }}" {{ 'selected' if ui.live_layout == n }}>{{ n }} camera{{ '' if n == 1 else 's' }}</option>{% endfor %}</select>
+      <span class="hint">Used until someone picks another layout in their browser.</span></label>
+    <label class="field">Picture refresh in big grids
+      <select name="live_refresh_ms">{% for ms, l in [(250,'4 per second (smoothest)'),(500,'2 per second'),(1000,'Every second'),(2000,'Every 2 seconds (lightest)')] %}
+        <option value="{{ ms }}" {{ 'selected' if ui.live_refresh_ms == ms }}>{{ l }}</option>{% endfor %}</select>
+      <span class="hint">Grids of up to 4 cameras always get full live video.</span></label>
+  </div>
+  <div class="form-actions"><button class="primary">Save changes</button></div>
+</form>
+{% endblock %}

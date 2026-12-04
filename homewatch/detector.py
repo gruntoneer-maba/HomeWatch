@@ -1,11 +1,14 @@
 """Object detection with YOLOX (Apache-2.0) via OpenCV DNN - no PyTorch needed."""
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Protocol
 
 import cv2
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 COCO_CLASSES = [
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
@@ -110,6 +113,90 @@ class YoloxDetector:
         return [Detection(d.label, d.confidence,
                           (d.box[0], d.box[1], min(d.box[2], w - 1), min(d.box[3], h - 1)))
                 for d in dets]
+
+
+PROVIDERS = {
+    "directml": "DmlExecutionProvider",   # any DirectX 12 GPU on Windows (NVIDIA, AMD, Intel)
+    "cuda": "CUDAExecutionProvider",      # NVIDIA + CUDA/cuDNN runtime installed
+    "cpu": "CPUExecutionProvider",
+}
+
+
+class OrtYoloxDetector:
+    """YOLOX on ONNX Runtime - lets the GPU do the work (DirectML on Windows, CUDA on Linux)."""
+
+    def __init__(self, model_path: str, device: str = "auto", input_size: int = 640):
+        import onnxruntime as ort
+
+        self.size = input_size
+        available = ort.get_available_providers()
+        if device not in PROVIDERS and device != "auto":
+            log.warning("Unknown detection device %r - using auto", device)
+            device = "auto"
+        if device == "auto":
+            wanted = [p for p in (PROVIDERS["cuda"], PROVIDERS["directml"]) if p in available]
+        else:
+            wanted = [PROVIDERS[device]] if PROVIDERS[device] in available else []
+            if not wanted and device != "cpu":
+                log.warning("Device %r not available in this ONNX Runtime (%s) - using CPU",
+                            device, ", ".join(available))
+        self._ort = ort
+        self.model_path = model_path
+        try:
+            self._open(wanted)
+            self._warm_up()
+        except Exception as e:  # noqa: BLE001 - e.g. a GPU driver problem: run on the processor instead
+            if not wanted:
+                raise
+            log.warning("Graphics card couldn't run object detection (%s) - using the processor", e)
+            self._open([])
+            self._warm_up()
+        self.provider = self.sess.get_providers()[0]
+        self.device = device_label(self.provider)   # shown on the dashboard and Settings > Detection
+        log.info("Object detection running on %s", self.device)
+
+    def _open(self, providers: list[str]):
+        ort = self._ort
+        opts = ort.SessionOptions()
+        if PROVIDERS["directml"] in providers:
+            # DirectML requires these settings
+            opts.enable_mem_pattern = False
+            opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        self.sess = ort.InferenceSession(self.model_path, opts, providers=providers + [PROVIDERS["cpu"]])
+        self.input_name = self.sess.get_inputs()[0].name
+
+    def _warm_up(self):
+        """One inference on a blank picture, so a broken GPU or model shows up now, not on every frame."""
+        self.detect(np.zeros((360, 640, 3), np.uint8), 0.99)
+
+    def detect(self, frame: np.ndarray, min_confidence: float = 0.5) -> list[Detection]:
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        img, scale = letterbox(rgb, self.size)
+        blob = np.ascontiguousarray(np.transpose(img, (2, 0, 1))[None].astype(np.float32))
+        raw = self.sess.run(None, {self.input_name: blob})[0]
+        h, w = frame.shape[:2]
+        return [Detection(d.label, d.confidence,
+                          (d.box[0], d.box[1], min(d.box[2], w - 1), min(d.box[3], h - 1)))
+                for d in decode_yolox(raw, scale, self.size, min_confidence)]
+
+
+def make_detector(model_path: str, device: str = "auto"):
+    """Prefer ONNX Runtime (GPU capable); fall back to OpenCV DNN if it isn't installed."""
+    try:
+        import onnxruntime  # noqa: F401
+        return OrtYoloxDetector(model_path, device)
+    except ImportError:
+        log.info("onnxruntime not installed - using OpenCV DNN on the processor")
+    except Exception:  # noqa: BLE001
+        log.exception("ONNX Runtime couldn't run the detection model - using OpenCV DNN instead")
+    det = YoloxDetector(model_path, use_cuda=(device == "cuda"))
+    det.device = "OpenCV (CPU)"
+    return det
+
+
+def device_label(provider: str) -> str:
+    return {"DmlExecutionProvider": "GPU (DirectML)", "CUDAExecutionProvider": "GPU (CUDA)",
+            "CPUExecutionProvider": "CPU"}.get(provider, provider)
 
 
 def in_zone(det: Detection, zone: list[list[float]] | None, shape: tuple[int, int]) -> bool:

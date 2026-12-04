@@ -1,23 +1,71 @@
 {% extends "base.html" %}
-{% block title %}Events · HomeWatch{% endblock %}
+{% block actions %}<a class="btn sm" href="/timeline"><svg class="icon sm"><use href="#i-timeline"/></svg>Timeline</a>{% endblock %}
 {% block body %}
-<form class="filters card" method="get">
-  <select name="camera"><option value="">All cameras</option>
+<form class="panel filters" method="get" action="/events" style="margin-bottom:18px;padding:12px 14px">
+  <svg class="icon" style="color:var(--faint)"><use href="#i-search"/></svg>
+  <select name="camera" aria-label="Camera"><option value="">All cameras</option>
     {% for c in cameras %}<option {{ 'selected' if args.camera == c.name }}>{{ c.name }}</option>{% endfor %}</select>
-  <select name="label"><option value="">Any object</option>
-    {% for l in labels %}<option {{ 'selected' if args.label == l }}>{{ l }}</option>{% endfor %}</select>
-  <select name="person"><option value="">Anyone</option>
+  <select name="label" aria-label="Object"><option value="">Anything</option>
+    {% for l in labels %}<option value="{{ l }}" {{ 'selected' if args.label == l }}>{{ l|capitalize }}</option>{% endfor %}</select>
+  <select name="person" aria-label="Person"><option value="">Anyone</option>
     {% for p in people %}<option {{ 'selected' if args.person == p }}>{{ p }}</option>{% endfor %}</select>
-  <input type="date" name="date" value="{{ args.date or '' }}">
-  <label class="check"><input type="checkbox" name="unknown" value="1" {{ 'checked' if args.unknown == '1' }}> Unknown faces</label>
-  <button>Search</button>
+  <input type="date" name="date" value="{{ args.date or '' }}" aria-label="Day">
+  <label class="check" style="align-items:center"><input type="checkbox" name="unknown" value="1" {{ 'checked' if args.unknown == '1' }}> Unknown faces</label>
+  <label class="check" style="align-items:center"><input type="checkbox" name="starred" value="1" {{ 'checked' if args.starred == '1' }}> Starred</label>
+  <button class="primary">Search</button>
+  {% if args and request.path == '/events' %}<a class="btn ghost" href="/events">Clear</a>{% endif %}
+  <span class="spacer"></span>
+  {% if events %}<button type="button" class="ghost" data-select>Select</button>{% endif %}
 </form>
-<section class="grid events">
-{% for ev in events %}{% include "_event_card.html" %}{% else %}<p class="muted">No matching events.</p>{% endfor %}
-</section>
-<div class="pager">
+
+<form method="post" action="/events/delete-many{{ '?' ~ request.query_string.decode() if request.query_string }}" id="bulk" hidden>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="flash" style="justify-content:space-between"><span data-selcount>Choose events to delete</span>
+    <span class="row"><button type="button" class="sm ghost" data-select-all>Select all on this page</button>
+    <button class="sm danger" onclick="return confirm('Delete the selected events and their clips?')">Delete selected</button></span></div>
+</form>
+
+{% if events %}
+{% set ns = namespace(day='') %}
+{% for ev in events %}
+  {% set d = ev.started|day %}
+  {% if d != ns.day %}{% if not loop.first %}</section>{% endif %}<h2 class="day-head">{{ d }}</h2><section class="evgrid">{% set ns.day = d %}{% endif %}
+  <div class="pick" data-id="{{ ev.id }}">{% include "_event_card.html" %}</div>
+  {% if loop.last %}</section>{% endif %}
+{% endfor %}
+{% else %}
+<div class="empty"><h3>No events match</h3><p>{{ 'Try fewer filters.' if args else 'Events appear here as soon as a camera sees something.' }}</p>
+  {% if args %}<a class="btn" href="/events">Show all events</a>{% endif %}</div>
+{% endif %}
+<nav class="pagination">
   {% set q = args.to_dict() %}
-  {% if page > 1 %}{% set _ = q.update(page=page-1) %}<a href="?{{ q|urlencode }}">← Newer</a>{% endif %}
-  {% if events|length == 48 %}{% set _ = q.update(page=page+1) %}<a href="?{{ q|urlencode }}">Older →</a>{% endif %}
-</div>
+  <span>{% if page > 1 %}{% set _ = q.update(page=page-1) %}<a class="btn" href="/events?{{ q|urlencode }}"><svg class="icon sm"><use href="#i-left"/></svg>Newer</a>{% endif %}</span>
+  <span>{% if events|length == 48 %}{% set _ = q.update(page=page+1) %}<a class="btn" href="/events?{{ q|urlencode }}">Older<svg class="icon sm"><use href="#i-right"/></svg></a>{% endif %}</span>
+</nav>
+<script>
+(() => {
+  const btn = document.querySelector("[data-select]"), bulk = document.getElementById("bulk");
+  if (!btn) return;
+  let on = false;
+  const count = () => { const n = bulk.querySelectorAll("input[name=ids]").length; bulk.querySelector("[data-selcount]").textContent = n ? `${n} selected` : "Choose events to delete"; };
+  const toggle = (p, force) => {
+    const id = p.dataset.id, sel = force !== undefined ? force : !p.classList.contains("sel");
+    p.classList.toggle("sel", sel);
+    const old = bulk.querySelector(`input[value="${id}"]`);
+    if (sel && !old) bulk.insertAdjacentHTML("beforeend", `<input type="hidden" name="ids" value="${id}">`);
+    if (!sel && old) old.remove();
+    count();
+  };
+  btn.addEventListener("click", () => {
+    on = !on; bulk.hidden = !on; btn.textContent = on ? "Done" : "Select";
+    document.body.classList.toggle("selecting", on);
+    if (!on) document.querySelectorAll(".pick.sel").forEach((p) => toggle(p, false));
+  });
+  document.addEventListener("click", (e) => {
+    const p = on && e.target.closest(".pick");
+    if (p) { e.preventDefault(); toggle(p); }
+  });
+  bulk.querySelector("[data-select-all]").addEventListener("click", () => document.querySelectorAll(".pick").forEach((p) => toggle(p, true)));
+})();
+</script>
 {% endblock %}

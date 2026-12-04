@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block body %}
+{% if restart_needed %}
+<div class="flash" role="status">
+  <svg class="icon"><use href="#i-refresh"/></svg>
+  <span style="flex:1">Restart HomeWatch to start using the new {{ restart_needed|join(' and ') }}.</span>
+  {% if can_restart %}<form method="post" action="/settings/system/restart"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="primary sm">Restart now</button></form>{% endif %}
+</div>
+{% endif %}
+<div class="settings">
+  <nav class="subnav" aria-label="Settings sections">
+    {% for key, label, icon in sections %}
+    <a href="/settings/{{ key }}" class="{{ 'on' if section == key or (section == 'camera' and key == 'cameras') }}"><svg class="icon sm"><use href="#{{ icon }}"/></svg>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="stack" style="gap:16px;min-width:0">{% block settings %}{% endblock %}</div>
+</div>
+{% endblock %}

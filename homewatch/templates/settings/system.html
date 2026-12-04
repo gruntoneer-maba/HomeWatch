@@ -1,0 +1,42 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<section class="panel">
+  <div class="panel-head"><h2>System</h2>
+    {% if can_restart %}<form method="post" action="/settings/system/restart" onsubmit="return confirm('Restart HomeWatch now? Cameras pause for a few seconds.')">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="sm"><svg class="icon sm"><use href="#i-refresh"/></svg>Restart HomeWatch</button></form>{% endif %}</div>
+  <div class="kv">
+    <div><b>{{ info.version }}</b><span>HomeWatch version</span></div>
+    <div><b>{{ info.device }}</b><span>Object detection</span></div>
+    <div><b>{{ (info.uptime // 86400)|int }} d {{ ((info.uptime % 86400) // 3600)|int }} h {{ ((info.uptime % 3600) // 60)|int }} min</b><span>Running for</span></div>
+    {% if info.cpu is defined %}<div><b>{{ info.cpu|round|int }}%</b><span>Processor in use (whole computer)</span></div>
+    <div><b>{{ info.ram }}</b><span>Memory in use</span></div>
+    <div><b>{{ info.proc_ram|bytes }}</b><span>Memory used by HomeWatch</span></div>{% endif %}
+    <div><b>{{ info.events }}</b><span>Events stored</span></div>
+    <div><b>{{ storage.clips_bytes|bytes }}</b><span>Clips, {{ storage.free_bytes|bytes }} free</span></div>
+    <div><b>{{ info.os }}</b><span>Python {{ info.python }}</span></div>
+  </div>
+  <p class="small faint" style="margin-top:12px">Settings file: {{ config_file or 'none (settings last until restart)' }}</p>
+</section>
+<section class="panel">
+  <div class="panel-head"><h2>Camera health</h2></div>
+  {% if rows %}
+  <table class="cam-table">
+    {% for r in rows %}
+    <tr><td style="font-weight:600">{{ r.cam.name }}</td>
+      <td><span class="status"><span class="dot {{ 'rec' if r.recording else r.status }}"></span>{{ 'Recording' if r.recording else ('Paused' if r.status == 'disabled' else r.status|capitalize) }}</span></td>
+      <td class="small muted">{{ r.fps }} fps</td>
+      <td class="small muted">{% if r.age is not none %}Last picture {{ r.age|round(1) }} s ago{% else %}No picture yet{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">No cameras yet.</p>{% endif %}
+</section>
+<section class="panel">
+  <div class="panel-head"><h2>Recent log</h2><a class="btn sm" href="/settings/system/log.txt"><svg class="icon sm"><use href="#i-download"/></svg>Download log</a></div>
+  <pre class="log">{% for line in log %}<span class="{{ 'e' if ' ERROR ' in line else 'w' if ' WARNING ' in line }}">{{ line }}</span>
+{% else %}Nothing logged yet.{% endfor %}</pre>
+</section>
+<section class="panel">
+  <div class="row"><div><h3>Back up settings</h3><p class="muted small" style="margin:2px 0 0">Downloads your settings without any passwords.</p></div>
+  <span class="spacer"></span><a class="btn" href="/settings/system/config.json"><svg class="icon sm"><use href="#i-download"/></svg>Download</a></div>
+</section>
+{% endblock %}

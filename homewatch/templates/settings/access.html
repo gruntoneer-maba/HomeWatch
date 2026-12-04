@@ -1,0 +1,28 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<form class="panel" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="login">
+  <h2 class="section-title">Sign-in</h2>
+  <p class="muted">Changing these signs out every other device.</p>
+  <div class="form-grid" style="margin-top:16px">
+    <label class="field">Username <input name="username" value="{{ web.username }}" autocomplete="username" maxlength="40"></label>
+    <label class="field">New password <input name="new" type="password" minlength="8" autocomplete="new-password" placeholder="Leave blank to keep"></label>
+    <label class="field">New password again <input name="new2" type="password" minlength="8" autocomplete="new-password"></label>
+    <label class="field">Current password <input name="current" type="password" required autocomplete="current-password"><span class="hint">Needed to change anything here.</span></label>
+  </div>
+  <div class="form-actions"><button class="primary">Save sign-in</button></div>
+</form>
+<form class="panel" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="network">
+  <h2 class="section-title">Who can open HomeWatch</h2>
+  <div class="stack" style="margin-top:14px">
+    <label class="check"><input type="radio" name="lan" value="0" {{ 'checked' if not lan_open }}>
+      <span>Only this computer<small>The safest choice. Open it at http://127.0.0.1:{{ web.port }}</small></span></label>
+    <label class="check"><input type="radio" name="lan" value="1" {{ 'checked' if lan_open }}>
+      <span>Phones and computers on my home network<small>{% if lan_hint %}Open it at http://{{ lan_hint }}:{{ web.port }}. {% endif %}Windows may ask to allow it through the firewall.
+        Don't forward this port on your router; to watch from outside, use a VPN such as Tailscale or WireGuard.</small></span></label>
+    <label class="field" style="max-width:200px">Port <input name="port" type="number" min="1024" max="65535" value="{{ web.port }}"></label>
+  </div>
+  <div class="form-actions"><button class="primary">Save access</button><span class="small muted">Applies after a restart.</span></div>
+</form>
+{% endblock %}

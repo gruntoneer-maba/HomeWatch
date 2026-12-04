@@ -17,7 +17,9 @@ Python and Python libraries bundled by PyInstaller
   Python (PSF License), OpenCV (Apache 2.0), NumPy (BSD), Flask, Werkzeug,
   Jinja2, ItsDangerous, Click, MarkupSafe (BSD), Waitress (ZPL 2.1),
   PyYAML (MIT), Requests (Apache 2.0), urllib3 (MIT), certifi (MPL 2.0),
-  charset-normalizer (MIT), idna (BSD), paho-mqtt (EPL 2.0 / EDL 1.0).
+  charset-normalizer (MIT), idna (BSD), paho-mqtt (EPL 2.0 / EDL 1.0),
+  psutil (BSD), ONNX Runtime with DirectML (MIT; DirectML.dll is
+  redistributed under the Microsoft DirectML licence).
 
 HomeWatch itself is MIT licensed - see LICENSE.txt. It is provided "as is",
 without warranty of any kind.

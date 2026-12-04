@@ -1,0 +1,55 @@
+{% extends "settings/_layout.html" %}
+{% block settings %}
+<form class="panel" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2 class="section-title">Recording</h2>
+  <p class="muted">Every event is saved as a clip, starting a few seconds before anything was seen.</p>
+  <div class="form-grid" style="margin-top:16px">
+    <label class="field">Seconds before
+      <div class="range-row"><input type="range" name="pre_roll" min="0" max="30" step="1" value="{{ e.pre_roll_seconds|int }}" data-out="s"><output></output></div>
+      <span class="hint">Recorded from before the moment something was seen.</span></label>
+    <label class="field">Seconds after
+      <div class="range-row"><input type="range" name="post_roll" min="1" max="60" step="1" value="{{ e.post_roll_seconds|int }}" data-out="s"><output></output></div>
+      <span class="hint">Keeps recording this long after things go quiet.</span></label>
+    <label class="field">Longest clip
+      <div class="range-row"><input type="range" name="max_event" min="10" max="1800" step="10" value="{{ e.max_event_seconds|int }}" data-out="min"><output></output></div>
+      <span class="hint">Long activity is split into clips of this length.</span></label>
+  </div>
+
+  <h3 style="margin:24px 0 10px">Keeping recordings</h3>
+  <div class="kv" style="margin-bottom:16px">
+    <div><b>{{ storage.clips_bytes|bytes }}</b><span>Clips</span></div>
+    <div><b>{{ storage.data_bytes|bytes }}</b><span>Pictures, faces and database</span></div>
+    <div><b>{{ storage.free_bytes|bytes }}</b><span>Free on the recordings drive</span></div>
+  </div>
+  <div class="form-grid">
+    <label class="field">Delete events older than
+      <div class="range-row" style="grid-template-columns:1fr 90px"><input type="number" name="retention_days" min="1" max="3650" value="{{ e.retention_days }}"><span class="muted">days</span></div>
+      <span class="hint">Starred events are always kept.</span></label>
+    <label class="field">Space limit for clips
+      <div class="range-row" style="grid-template-columns:1fr 90px"><input type="number" name="max_storage_gb" min="0" step="1" value="{{ e.max_storage_gb|round(1) }}"><span class="muted">GB</span></div>
+      <span class="hint">When clips use more than this, the oldest go first. 0 means no limit.</span></label>
+  </div>
+
+  <h3 style="margin:24px 0 6px">Folders</h3>
+  <p class="hint" style="margin:0 0 12px">Put recordings on a bigger drive here. New folders are used after a restart.</p>
+  {% if pending %}<div class="flash">New folders are saved and waiting for a restart{{ ', and existing files will be moved' if moving }}.</div>{% endif %}
+  <div class="stack">
+    <label class="field">Data folder
+      <div class="path-field"><input name="data_dir" value="{{ data_dir }}" spellcheck="false"></div>
+      <span class="hint">Database, event pictures and faces. In use now: {{ data_path }}</span></label>
+    <label class="field">Recordings folder
+      <div class="path-field"><input name="recordings_dir" value="{{ recordings_dir }}" placeholder="Inside the data folder" spellcheck="false"></div>
+      <span class="hint">Video clips. Leave empty to keep them in the data folder. In use now: {{ clips_path }}</span></label>
+    <label class="check"><input type="checkbox" name="move" value="1" checked>
+      <span>Move existing recordings and data to the new folders when HomeWatch restarts<small>Files already in the new folder are never overwritten.</small></span></label>
+  </div>
+  <div class="form-actions"><button class="primary">Save changes</button></div>
+</form>
+<form class="panel" method="post" action="/settings/recording/cleanup">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row"><div><h3>Clear old recordings now</h3><p class="muted small" style="margin:2px 0 0">HomeWatch does this by itself every hour. This runs it straight away.</p></div>
+  <span class="spacer"></span><button>Clear now</button></div>
+</form>
+<script src="{{ url_for('static', filename='settings.js') }}?v={{ version }}"></script>
+{% endblock %}

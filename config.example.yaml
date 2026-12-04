@@ -1,7 +1,9 @@
 # HomeWatch configuration. Copy to config.yaml and edit.
 # Any value can come from an environment variable: ${VAR} or ${VAR:-default}
 
-data_dir: data            # clips, snapshots, databases
+# Every option here can also be changed in the web page under Settings.
+data_dir: data            # snapshots, faces and databases
+recordings_dir: ""        # video clips; empty = <data_dir>/clips (e.g. a bigger drive)
 
 web:
   host: 0.0.0.0            # expose on the LAN; default without this setting is localhost only
@@ -34,13 +36,21 @@ cameras:
 detection:
   model_dir: models                # downloaded automatically on first start
   face_match_threshold: 0.40       # raise (e.g. 0.45) if strangers get mislabelled
-  use_cuda: false                  # needs an OpenCV build with CUDA
+  device: auto                     # auto | directml (Windows GPU) | cuda | cpu
 
 events:
   pre_roll_seconds: 3
   post_roll_seconds: 5
   max_event_seconds: 120
-  retention_days: 14
+  retention_days: 14               # starred events are always kept
+  max_storage_gb: 0                # 0 = no limit; otherwise oldest clips go first
+
+ui:
+  title: HomeWatch
+  theme: dark                      # dark | light | auto
+  live_layout: 4                   # 1, 2, 3, 4, 6, 8, 10, 12, 14 or 16 cameras
+  live_refresh_ms: 500             # picture refresh in big grids
+  clock_24h: true
 
 # Home Assistant via MQTT (auto-discovered - entities appear under Settings > Devices)
 mqtt:

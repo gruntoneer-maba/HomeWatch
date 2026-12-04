@@ -109,15 +109,22 @@ class CameraWorker(threading.Thread):
         self.motion = MotionDetector(cam.motion_threshold)
         self.preroll = PreRollBuffer(cfg.events.pre_roll_seconds, cam.record_fps)
         self.event: ActiveEvent | None = None
-        self._stop = threading.Event()
+        # not "_stop": threading.Thread has its own _stop() that join() calls on Python 3.12
+        self._halt = threading.Event()
         self._motion_state = False
         self._person_state = False
         self._overlay: tuple[float, list[Detection], list[Face]] = (0.0, [], [])
         self._live_jpeg: bytes | None = None
+        self._live_small: tuple[int, bytes] | None = None   # (frame number, jpeg) for big grids
+        self._live_frame: np.ndarray | None = None
+        self._raw_frame: np.ndarray | None = None
+        self._live_seq = 0
         self._live_lock = threading.Lock()
+        self.last_frame_at = 0.0
+        self.fps = 0.0
         self.status = "starting"
         data = cfg.data_path
-        self.clips_dir = data / "clips" / cam.slug
+        self.clips_dir = cfg.clips_path / cam.slug
         self.snap_dir = data / "snapshots"
         self.unknown_dir = data / "unknown_faces"
         for d in (self.clips_dir, self.snap_dir, self.unknown_dir):
@@ -130,7 +137,7 @@ class CameraWorker(threading.Thread):
         every = max(1, round(self.cam.record_fps / self.cam.analysis_fps))
         n, last_seq = 0, -1
         try:
-            while not self._stop.is_set():
+            while not self._halt.is_set():
                 t0 = time.monotonic()
                 seq, frame = src.read()
                 self.status = "online" if getattr(src, "connected", True) else "reconnecting"
@@ -143,14 +150,14 @@ class CameraWorker(threading.Thread):
                     n += 1
                 elif self.event and time.time() - self.event.last_seen > self._post_roll + 10:
                     self._end_event(time.time())  # stream died mid-event
-                self._stop.wait(max(0.0, tick - (time.monotonic() - t0)))
+                self._halt.wait(max(0.0, tick - (time.monotonic() - t0)))
         finally:
             if self.event:
                 self._end_event(time.time())
             src.close()
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     @property
     def _post_roll(self) -> float:
@@ -247,7 +254,7 @@ class CameraWorker(threading.Thread):
             (self.clips_dir / day).mkdir(exist_ok=True)
             rel = f"clips/{self.cam.slug}/{day}/{eid}.mp4"
             h, w = frame.shape[:2]
-            ev.writer = ClipWriter(self.cfg.data_path / rel, self.cam.record_fps, (w - w % 2, h - h % 2))
+            ev.writer = ClipWriter(self.cfg.clip_file(rel), self.cam.record_fps, (w - w % 2, h - h % 2))
             ev.clip = rel
             for f in self.preroll.drain():
                 ev.writer.write(f)
@@ -305,16 +312,44 @@ class CameraWorker(threading.Thread):
         img = self._annotate(frame, dets, faces)
         if w > 1280:
             img = cv2.resize(img, (1280, int(h * 1280 / w)))
+        if self.cam.zone and len(self.cam.zone) >= 3:
+            zh, zw = img.shape[:2]
+            pts = np.array([[int(x * zw), int(y * zh)] for x, y in self.cam.zone], np.int32)
+            cv2.polylines(img, [pts], True, (0, 200, 255), 1, cv2.LINE_AA)
         if self.event:
             cv2.circle(img, (20, 20), 8, (0, 0, 255), -1)
         cv2.putText(img, datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S"),
                     (36, 27), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
+        jpg = self._jpeg(img, 70)
+        if self.last_frame_at:
+            dt = max(1e-3, now - self.last_frame_at)
+            self.fps = 0.9 * self.fps + 0.1 * (1.0 / dt) if self.fps else 1.0 / dt
+        self.last_frame_at = now
         with self._live_lock:
-            self._live_jpeg = self._jpeg(img, 70)
+            self._live_jpeg = jpg
+            self._live_frame = img
+            self._raw_frame = frame
+            self._live_seq += 1
 
-    def live_jpeg(self) -> bytes | None:
+    def live_jpeg(self, width: int | None = None) -> bytes | None:
+        """Latest annotated picture; with width, a smaller copy (cached per frame) for big grids."""
         with self._live_lock:
-            return self._live_jpeg
+            if not width or self._live_frame is None or self._live_frame.shape[1] <= width:
+                return self._live_jpeg
+            if self._live_small and self._live_small[0] == self._live_seq:
+                return self._live_small[1]
+            frame, seq = self._live_frame, self._live_seq
+        h, w = frame.shape[:2]
+        small = cv2.resize(frame, (width, max(1, int(h * width / w))), interpolation=cv2.INTER_AREA)
+        jpg = self._jpeg(small, 70)
+        with self._live_lock:
+            self._live_small = (seq, jpg)
+        return jpg
+
+    def raw_snapshot(self) -> np.ndarray | None:
+        """Latest picture without overlays (used to draw a detection zone)."""
+        with self._live_lock:
+            return None if self._raw_frame is None else self._raw_frame.copy()
 
 
 def _label(img, text, box, color):

@@ -18,16 +18,16 @@ from flask import (Flask, Response, abort, flash, jsonify, redirect, render_temp
                    send_file, session, url_for)
 from werkzeug.security import check_password_hash
 
-from . import discovery
+from . import __version__, discovery
 from .app import HomeWatch
 from .config import DEFAULT_OBJECTS, CameraConfig, append_camera
 from .faces import Face
 from .throttle import LoginThrottle
 
 MAX_LIVE_STREAMS = 8  # each open live view holds one of the server's 16 worker threads
-# The Live page uses continuous video only up to this many cameras (so two people watching
-# still fit in MAX_LIVE_STREAMS); with more it shows pictures refreshed every second.
-MAX_STREAM_TILES = 4
+# The Live page uses continuous video only up to this many tiles (so two people watching
+# still fit in MAX_LIVE_STREAMS); bigger grids show small pictures refreshed quickly.
+from .web_pages import MAX_STREAM_TILES  # noqa: E402,F401 - re-exported for tests
 
 
 def _secret(hw: HomeWatch) -> str:
@@ -88,11 +88,57 @@ def create_app(hw: HomeWatch) -> Flask:
     def inject():
         if "csrf" not in session:
             session["csrf"] = secrets.token_hex(16)
-        return {"csrf": session["csrf"], "cameras": hw.cfg.cameras, "now": time.time()}
+        ctx = {"csrf": session["csrf"], "cameras": hw.cfg.cameras, "now": time.time(), "ui": hw.cfg.ui,
+               "version": __version__}
+        if session.get("user"):
+            enabled = [c for c in hw.cfg.cameras if c.enabled]
+            ctx.update(cams_enabled=len(enabled),
+                       cams_online=sum(1 for c in enabled if getattr(hw.workers.get(c.slug), "status", "") == "online"),
+                       unknown_to_review=hw.store.count_unknown_faces(),
+                       last_event_id=hw.store.latest_id())
+        return ctx
+
+    def _tfmt(with_seconds=False):
+        if hw.cfg.ui.clock_24h:
+            return "%H:%M:%S" if with_seconds else "%H:%M"
+        return "%I:%M:%S %p" if with_seconds else "%I:%M %p"
+
+    app.jinja_env.globals["tfmt"] = _tfmt
 
     @app.template_filter("dt")
     def fmt_dt(ts):
-        return datetime.fromtimestamp(ts).strftime("%d %b %Y %H:%M:%S") if ts else "—"
+        return datetime.fromtimestamp(ts).strftime(f"%d %b %Y {_tfmt(True)}") if ts else "—"
+
+    @app.template_filter("time")
+    def fmt_time(ts):
+        return datetime.fromtimestamp(ts).strftime(_tfmt()).lstrip("0") if ts else "—"
+
+    @app.template_filter("day")
+    def fmt_day(ts):
+        d = datetime.fromtimestamp(ts).date()
+        today = datetime.now().date()
+        if d == today:
+            return "Today"
+        if (today - d).days == 1:
+            return "Yesterday"
+        return d.strftime("%A %d %B" if d.year == today.year else "%d %B %Y")
+
+    @app.template_filter("ymd")
+    def fmt_ymd(ts):
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+    @app.template_filter("category")
+    def fmt_category(labels):
+        from .events import category
+        return category(labels)
+
+    @app.template_filter("bytes")
+    def fmt_bytes(n):
+        n = float(n or 0)
+        for unit in ("B", "KB", "MB", "GB", "TB"):
+            if n < 1024 or unit == "TB":
+                return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
+            n /= 1024
 
     @app.template_filter("dur")
     def fmt_dur(ev):
@@ -100,6 +146,10 @@ def create_app(hw: HomeWatch) -> Flask:
             return "live"
         s = int(ev["ended"] - ev["started"])
         return f"{s // 60}m {s % 60}s" if s >= 60 else f"{s}s"
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return redirect(url_for("static", filename="favicon.svg"), 301)
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
@@ -135,20 +185,6 @@ def create_app(hw: HomeWatch) -> Flask:
         return redirect(url_for("login"))
 
     # ----------------------------------------------------------------- pages
-    @app.get("/")
-    @login_required
-    def dashboard():
-        status = {s: w.status for s, w in hw.workers.items()}
-        return render_template("dashboard.html", status=status, events=hw.store.search(limit=12),
-                               max_stream_tiles=MAX_STREAM_TILES)
-
-    @app.get("/camera/<slug>")
-    @login_required
-    def camera_page(slug):
-        cam = next((c for c in hw.cfg.cameras if c.slug == slug), None) or abort(404)
-        w = hw.workers.get(slug)
-        return render_template("camera.html", cam=cam, status=w.status if w else "disabled",
-                               events=hw.store.search(camera=cam.name, limit=12))
 
     @app.get("/events")
     @login_required
@@ -159,34 +195,54 @@ def create_app(hw: HomeWatch) -> Flask:
         evs = hw.store.search(camera=a.get("camera") or None, label=a.get("label") or None,
                               person=a.get("person") or None, unknown_only=a.get("unknown") == "1",
                               since=since, until=since + 86400 if since else None,
-                              limit=48, offset=(page - 1) * 48)
-        return render_template("events.html", events=evs, page=page, args=a,
+                              starred_only=a.get("starred") == "1", limit=48, offset=(page - 1) * 48)
+        return render_template("events.html", events=evs, page=page, args=a, page_title="Events",
                                labels=hw.store.distinct("labels"), people=hw.store.distinct("people"))
 
     @app.get("/events/<int:eid>")
     @login_required
     def event_detail(eid):
         ev = hw.store.get(eid) or abort(404)
-        return render_template("event.html", ev=ev, unknown=hw.store.unknown_faces(eid),
-                               known_people=sorted(hw.facedb.people()))
+        older, newer = hw.store.neighbours(eid)
+        cam_slug = next((c.slug for c in hw.cfg.cameras if c.name == ev["camera"]), None)
+        return render_template("event.html", ev=ev, unknown=hw.store.unknown_faces(eid), older=older, newer=newer,
+                               cam_slug=cam_slug,
+                               known_people=sorted(hw.facedb.people()), page_title=ev["camera"])
 
     @app.post("/events/<int:eid>/delete")
     @login_required
     def event_delete(eid):
-        ev = hw.store.get(eid) or abort(404)
-        if ev.get("clip"):
-            (data / ev["clip"]).unlink(missing_ok=True)
-        hw.store.update(eid, clip="")
-        with hw.store._conn() as c:  # small enough not to warrant a store method
-            c.execute("DELETE FROM unknown_faces WHERE event_id=?", (eid,))
-            c.execute("DELETE FROM events WHERE id=?", (eid,))
+        older, newer = hw.store.neighbours(eid)
+        if not hw.delete_event(eid):
+            abort(404)
         flash("Event deleted")
+        nxt = request.form.get("next")
+        if nxt == "neighbour" and (older or newer):
+            return redirect(url_for("event_detail", eid=older or newer))
         return redirect(url_for("events"))
+
+    @app.post("/events/<int:eid>/star")
+    @login_required
+    def event_star(eid):
+        ev = hw.store.get(eid) or abort(404)
+        hw.store.set_starred(eid, not ev.get("starred"))
+        if request.headers.get("Accept") == "application/json":
+            return jsonify(starred=not ev.get("starred"))
+        return redirect(url_for("event_detail", eid=eid))
+
+    @app.post("/events/delete-many")
+    @login_required
+    def events_delete_many():
+        ids = [int(i) for i in request.form.getlist("ids") if i.isdigit()][:500]
+        n = sum(1 for i in ids if hw.delete_event(i))
+        flash(f"Deleted {n} event{'s' if n != 1 else ''}")
+        return events()  # the form posts with the page's filters in its address, so the same list shows again
 
     @app.get("/faces")
     @login_required
     def faces():
-        return render_template("faces.html", people=hw.facedb.people(), unknown=hw.store.unknown_faces(limit=48))
+        return render_template("faces.html", people=hw.facedb.people(), unknown=hw.store.unknown_faces(limit=48),
+                               page_title="Faces")
 
     @app.post("/faces/upload")
     @login_required
@@ -209,6 +265,12 @@ def create_app(hw: HomeWatch) -> Flask:
         flash(f"Added {added} photo(s) for {name}" + (f"; {skipped} had no clear face" if skipped else ""))
         return redirect(url_for("faces"))
 
+    def _face_back(rec):
+        """Back to the event page if the form came from there (form field back=event), else Faces."""
+        if request.form.get("back") == "event" and rec and hw.store.get(rec["event_id"]):
+            return redirect(url_for("event_detail", eid=int(rec["event_id"])))
+        return redirect(url_for("faces"))
+
     @app.post("/faces/unknown/<int:fid>/enrol")
     @login_required
     def enrol_unknown(fid):
@@ -216,7 +278,7 @@ def create_app(hw: HomeWatch) -> Flask:
         name = request.form.get("name", "").strip()
         if not name:
             flash("Name is required")
-            return redirect(request.referrer or url_for("faces"))
+            return _face_back(rec)
         img_path = data / "unknown_faces" / rec["image"]
         emb_path = img_path.with_suffix(".npy")
         crop = cv2.imread(str(img_path))
@@ -224,13 +286,14 @@ def create_app(hw: HomeWatch) -> Flask:
             abort(404)
         hw.facedb.add(name, Face((0, 0, crop.shape[1], crop.shape[0]), 1.0, np.load(emb_path), crop))
         flash(f"Saved as {name} - they'll be recognised from now on")
-        return redirect(request.referrer or url_for("faces"))
+        return _face_back(rec)
 
     @app.post("/faces/unknown/<int:fid>/dismiss")
     @login_required
     def dismiss_unknown(fid):
+        rec = hw.store.get_unknown_face(fid)
         hw.store.delete_unknown_face(fid)
-        return redirect(request.referrer or url_for("faces"))
+        return _face_back(rec)
 
     @app.post("/faces/sample/<int:fid>/delete")
     @login_required
@@ -246,17 +309,25 @@ def create_app(hw: HomeWatch) -> Flask:
         return redirect(url_for("faces"))
 
     # ----------------------------------------------------------------- media
-    def _send(path: Path, mimetype=None):
+    def _send(path: Path, mimetype=None, root: Path | None = None, download: str | None = None):
         path = path.resolve()
-        if data not in path.parents or not path.is_file():
+        root = (root or data).resolve()
+        if root not in path.parents or not path.is_file():
             abort(404)
-        return send_file(path, mimetype=mimetype, conditional=True)
+        return send_file(path, mimetype=mimetype, conditional=True,
+                         as_attachment=bool(download), download_name=download)
 
     @app.get("/media/clip/<int:eid>")
     @login_required
     def clip(eid):
         ev = hw.store.get(eid) or abort(404)
-        return _send(data / (ev.get("clip") or "missing"), "video/mp4")
+        if not ev.get("clip"):
+            abort(404)
+        name = None
+        if request.args.get("download"):
+            stamp = datetime.fromtimestamp(ev["started"]).strftime("%Y-%m-%d_%H-%M-%S")
+            name = f"{ev['camera']}_{stamp}.mp4".replace(" ", "_")
+        return _send(hw.cfg.clip_file(ev["clip"]), "video/mp4", root=hw.cfg.clips_path, download=name)
 
     @app.get("/media/snapshot/<int:eid>")
     @login_required
@@ -279,7 +350,9 @@ def create_app(hw: HomeWatch) -> Flask:
     @login_required
     def live_jpg(slug):
         w = hw.workers.get(slug) or abort(404)
-        jpg = w.live_jpeg() or abort(503)
+        width = request.args.get("w", type=int)
+        width = min(1280, max(160, width)) if width else None
+        jpg = w.live_jpeg(width) or abort(503)
         return Response(jpg, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/stream/<slug>")
@@ -321,7 +394,7 @@ def create_app(hw: HomeWatch) -> Flask:
     def find_cameras():
         subnets = discovery.local_subnets()
         return render_template("find.html", subnet=subnets[0] if subnets else "192.168.1.0/24",
-                               config_file=hw.cfg.source)
+                               config_file=hw.cfg.source, page_title="Add camera")
 
     @app.post("/api/discover")
     @login_required
@@ -418,8 +491,7 @@ def create_app(hw: HomeWatch) -> Flask:
     @app.get("/api/status")
     @login_required
     def api_status():
-        return jsonify({s: {"status": w.status, "recording": w.event is not None}
-                        for s, w in hw.workers.items()})
+        return jsonify(_status(hw))
 
     @app.get("/api/events")
     @login_required
@@ -429,6 +501,13 @@ def create_app(hw: HomeWatch) -> Flask:
                                        person=a.get("person"), unknown_only=a.get("unknown") == "1",
                                        limit=max(1, min(200, a.get("limit", 50, type=int)))))
 
+    from .web_pages import register_pages
+    from .web_settings import register_settings
+
+    helpers = {"login_required": login_required, "send": _send, "data": data,
+               "credential_tag": credential_tag, "throttle": throttle}
+    register_pages(app, hw, helpers)
+    register_settings(app, hw, helpers)
     return app
 
 
@@ -436,6 +515,16 @@ def _date(s: str | None) -> float | None:
     if not s:
         return None
     try:
-        return datetime.strptime(s, "%Y-%m-%d").timestamp()
-    except ValueError:
+        d = datetime.strptime(s, "%Y-%m-%d")
+        return d.timestamp() if 2000 <= d.year <= 2100 else None
+    except (ValueError, OSError, OverflowError):  # Windows can't convert dates near 1970
         return None
+
+
+def _status(hw: HomeWatch) -> dict:
+    now = time.time()
+    out = {}
+    for s, w in list(hw.workers.items()):
+        out[s] = {"status": w.status, "recording": w.event is not None, "fps": round(getattr(w, "fps", 0.0), 1),
+                  "last_frame_age": round(now - w.last_frame_at, 1) if getattr(w, "last_frame_at", 0) else None}
+    return out

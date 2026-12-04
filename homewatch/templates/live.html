@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content_class %}bleed{% endblock %}
+{% block actions %}
+<button class="btn sm" type="button" data-full title="Full screen (F)"><svg class="icon sm"><use href="#i-full"/></svg>Full screen</button>
+{% endblock %}
+{% block body %}
+<div class="wallbar">
+  <div class="layouts" role="group" aria-label="Grid layout">
+    {% for n in layouts %}<button type="button" data-layout="{{ n }}" title="{{ n }} camera{{ '' if n == 1 else 's' }} (key {{ loop.index if loop.index < 10 else 0 }})" aria-label="{{ n }} cameras"></button>{% endfor %}
+  </div>
+  <div class="pager" data-pager hidden>
+    <button class="ghost sm icon-only" type="button" data-page="-1" aria-label="Previous cameras"><svg class="icon sm"><use href="#i-left"/></svg></button>
+    <span class="small muted" data-page-label></span>
+    <button class="ghost sm icon-only" type="button" data-page="1" aria-label="Next cameras"><svg class="icon sm"><use href="#i-right"/></svg></button>
+    <button class="ghost sm" type="button" data-cycle title="Step through the pages automatically"><svg class="icon sm"><use href="#i-cycle"/></svg><span>Cycle</span></button>
+  </div>
+  <span class="spacer"></span>
+  <span class="small faint" title="Drag a camera onto another to swap them. Double-click a camera to make it fill the wall. Keys 1–9 and 0 switch layouts, F is full screen, arrows change page.">Tips</span>
+  <label class="check small" style="font-weight:400;align-items:center"><input type="checkbox" data-fill> Fill tiles</label>
+  <select data-view aria-label="Saved views" style="width:auto;min-height:32px">
+    <option value="">All cameras</option>
+    {% for v in views %}<option value="{{ loop.index0 }}">{{ v.name }}</option>{% endfor %}
+  </select>
+  <button class="btn sm" type="button" data-save-view>Save view</button>
+  <button class="ghost sm" type="button" data-delete-view hidden>Delete view</button>
+</div>
+{% if live_cams %}
+<div class="wall-wrap"><div class="wall" id="wall"></div></div>
+{% else %}
+<div class="content"><div class="empty"><h3>No cameras to show</h3><p>Add a camera and it appears here straight away.</p>
+  <a class="btn primary" href="/cameras/find"><svg class="icon sm"><use href="#i-plus"/></svg>Add a camera</a></div></div>
+{% endif %}
+<script id="wall-data" type="application/json">{{ {"cameras": live_cams, "layout": layout, "views": views, "maxStream": max_stream_tiles, "refresh": refresh_ms}|tojson }}</script>
+<script src="{{ url_for('static', filename='live.js') }}?v={{ version }}"></script>
+{% endblock %}

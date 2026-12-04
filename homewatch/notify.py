@@ -92,6 +92,18 @@ class Notifier:
         self._t = threading.Thread(target=self._run, name="notifier", daemon=True)
         self._t.start()
 
+    def reconfigure(self, mqtt_cfg: MqttConfig, webhook_cfg: WebhookConfig, cameras: list[CameraConfig]):
+        """Apply new MQTT / webhook settings from the Settings page without a restart."""
+        old, self.mqtt = self.mqtt, None
+        if old:
+            try:
+                old.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self.webhook = webhook_cfg if webhook_cfg.enabled and webhook_cfg.url else None
+        if mqtt_cfg.enabled:
+            self.mqtt = MqttPublisher(mqtt_cfg, cameras)
+
     # --- public API used by camera workers -------------------------------------------
     def state(self, cam: CameraConfig, key: str, on: bool | str):
         value = ("ON" if on else "OFF") if isinstance(on, bool) else on
@@ -117,20 +129,23 @@ class Notifier:
             except queue.Empty:
                 continue
             try:
+                mqtt, webhook = self.mqtt, self.webhook   # either may be swapped by reconfigure()
                 if item[0] == "state":
                     _, cam, key, value = item
-                    if self.mqtt:
-                        self.mqtt.state(cam, key, value)
+                    if mqtt:
+                        mqtt.state(cam, key, value)
                     continue
                 _, cam, kind, payload, snap = item
                 for fn in self.listeners:
                     fn(cam, kind, payload)
-                if self.mqtt:
-                    self.mqtt.event(cam, payload)
+                if not getattr(cam, "notify", True):
+                    continue  # alerts switched off for this camera
+                if mqtt:
+                    mqtt.event(cam, payload)
                     if snap:
-                        self.mqtt.snapshot(cam, snap)
-                if self.webhook:
-                    requests.post(self.webhook.url, json=payload, timeout=5)
+                        mqtt.snapshot(cam, snap)
+                if webhook:
+                    requests.post(webhook.url, json=payload, timeout=5)
             except Exception as e:  # noqa: BLE001 - never let notifications kill the thread
                 log.warning("Notification failed: %s", self._redact(e))
 
