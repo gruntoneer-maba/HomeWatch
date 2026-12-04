@@ -73,6 +73,24 @@ class WebhookConfig:
 
 
 @dataclass
+class EmailConfig:
+    """Email alerts over SMTP (Settings > Email alerts)."""
+    enabled: bool = False
+    provider: str = "custom"          # gmail, outlook, office365, yahoo, icloud, zoho, sendgrid, ... or custom
+    host: str = ""
+    port: int = 587
+    security: str = "starttls"        # starttls | ssl | none
+    username: str = ""
+    password: str = ""
+    sender: str = ""                  # From address; empty = the username
+    recipients: list[str] = field(default_factory=list)
+    alerts: list[str] = field(default_factory=lambda: ["unknown_face"])  # unknown_face, known_person, event_start
+    attach_picture: bool = True
+    cooldown_minutes: float = 10.0    # per camera and alert type
+    link_base: str = ""               # e.g. http://192.168.1.20:8080, for "see the event" links
+
+
+@dataclass
 class DiscoveryConfig:
     """Login tried on cameras and NVRs when the Add camera page's login boxes are left empty."""
     username: str = ""
@@ -117,6 +135,7 @@ class Config:
     mqtt: MqttConfig = field(default_factory=MqttConfig)
     webhook: WebhookConfig = field(default_factory=WebhookConfig)
     discovery: DiscoveryConfig = field(default_factory=DiscoveryConfig)
+    email: EmailConfig = field(default_factory=EmailConfig)
     web: WebConfig = field(default_factory=WebConfig)
     ui: UiConfig = field(default_factory=UiConfig)
     recordings_dir: str = ""  # where clips go; empty = <data_dir>/clips (e.g. set to a big D: drive)
@@ -170,6 +189,7 @@ def load_config(path: str | os.PathLike) -> Config:
         mqtt=_build(MqttConfig, raw.pop("mqtt", None)),
         webhook=_build(WebhookConfig, raw.pop("webhook", None)),
         discovery=_build(DiscoveryConfig, raw.pop("discovery", None)),
+        email=_build(EmailConfig, raw.pop("email", None)),
         web=_build(WebConfig, raw.pop("web", None)),
         ui=_build(UiConfig, raw.pop("ui", None)),
         recordings_dir=str(raw.pop("recordings_dir", "") or ""),
