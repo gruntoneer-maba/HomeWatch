@@ -88,3 +88,27 @@ def test_retention(hw, frames, cfg):
     assert hw.cleanup() == 1
     assert not (cfg.data_path / ev["clip"]).exists()
     assert hw.store.search() == []
+
+
+def test_ffmpeg_starts_without_a_console_window_on_windows(tmp_path, monkeypatch):
+    """The Windows app has no console, so each ffmpeg would otherwise pop up a CMD window."""
+    import subprocess
+
+    from homewatch import recorder
+
+    seen = {}
+
+    class FakeProc:
+        stdin = None
+        def __init__(self, cmd, **kw):
+            seen.update(kw)
+
+    monkeypatch.setattr(recorder.shutil, "which", lambda name: "ffmpeg")
+    monkeypatch.setattr(recorder.subprocess, "Popen", FakeProc)
+    monkeypatch.setattr(recorder.os, "name", "nt")
+    recorder.ClipWriter(tmp_path / "a.mp4", 10, (64, 48))
+    assert seen["creationflags"] == getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    monkeypatch.setattr(recorder.os, "name", "posix")
+    seen.clear()
+    recorder.ClipWriter(tmp_path / "b.mp4", 10, (64, 48))
+    assert "creationflags" not in seen
