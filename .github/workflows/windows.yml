@@ -102,9 +102,19 @@ jobs:
           }
           $shortcut = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\HomeWatch\HomeWatch.lnk"
           if (-not (Test-Path $shortcut)) { throw "No Start menu shortcut" }
+          # the uninstaller asks HomeWatch which data folders to offer for deletion
+          $root = Join-Path $env:LOCALAPPDATA "HomeWatch"
+          if (-not (Test-Path (Join-Path $root "config.yaml"))) { throw "No settings to test the uninstaller with" }
+          $info = Join-Path $env:RUNNER_TEMP "homewatch-folders.txt"
+          Start-Process (Join-Path $app "HomeWatch.exe") -ArgumentList '--uninstall-info', "`"$info`"" -Wait
+          $lines = Get-Content $info -Encoding UTF8
+          Write-Host "Folders offered for deletion:`n$($lines -join "`n")"
+          if (-not ($lines | Where-Object { $_ -like "$root\data|*" })) { throw "The data folder wasn't listed for the uninstaller" }
           Start-Process (Join-Path $app "unins000.exe") -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
           Start-Sleep -Seconds 3
           if (Test-Path (Join-Path $app "HomeWatch.exe")) { throw "Uninstall left HomeWatch.exe behind" }
+          if (Test-Path (Join-Path $root "config.yaml")) { throw "Uninstall left the settings behind" }
+          if (-not (Test-Path (Join-Path $root "data"))) { throw "A silent uninstall must keep the recordings" }
           $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
           "## HomeWatch for Windows $env:APP_VERSION`nInstaller: $size MB, installed, ran and uninstalled cleanly." >> $env:GITHUB_STEP_SUMMARY
 

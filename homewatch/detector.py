@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -142,6 +143,10 @@ class OrtYoloxDetector:
                             device, ", ".join(available))
         self._ort = ort
         self.model_path = model_path
+        # DirectML can't run one session from several threads at once (every camera has its own
+        # thread), so inferences take turns. On the CPU this costs little: ONNX Runtime already
+        # uses all cores for each one.
+        self._lock = threading.Lock()
         try:
             self._open(wanted)
             self._warm_up()
@@ -173,7 +178,18 @@ class OrtYoloxDetector:
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         img, scale = letterbox(rgb, self.size)
         blob = np.ascontiguousarray(np.transpose(img, (2, 0, 1))[None].astype(np.float32))
-        raw = self.sess.run(None, {self.input_name: blob})[0]
+        with self._lock:
+            try:
+                raw = self.sess.run(None, {self.input_name: blob})[0]
+            except Exception as e:  # noqa: BLE001
+                if self.sess.get_providers()[0] == PROVIDERS["cpu"]:
+                    raise
+                # e.g. the graphics driver reset: carry on with the processor rather than lose detection
+                log.warning("Graphics card stopped running object detection (%s) - switching to the processor", e)
+                self._open([])
+                self.provider = self.sess.get_providers()[0]
+                self.device = device_label(self.provider)
+                raw = self.sess.run(None, {self.input_name: blob})[0]
         h, w = frame.shape[:2]
         return [Detection(d.label, d.confidence,
                           (d.box[0], d.box[1], min(d.box[2], w - 1), min(d.box[3], h - 1)))

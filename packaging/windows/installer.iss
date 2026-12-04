@@ -69,11 +69,108 @@ begin
   Result := '';
 end;
 
+var
+  MediaFolders: TArrayOfString;
+  DeleteMedia: Boolean;
+
+{ Ask HomeWatch which data and recordings folders it uses (it reads config.yaml and leaves out
+  anything unsafe to delete whole, such as a drive root or a standard Windows folder).
+  Each line of the answer is "folder|size". }
+procedure ReadMediaFolders;
+var
+  InfoFile, Line: String;
+  Lines: TArrayOfString;
+  I, N, ResultCode: Integer;
+begin
+  SetArrayLength(MediaFolders, 0);
+  InfoFile := ExpandConstant('{tmp}\homewatch-folders.txt');
+  if not FileExists(ExpandConstant('{app}\HomeWatch.exe')) then
+    Exit;
+  if not Exec(ExpandConstant('{app}\HomeWatch.exe'), '--uninstall-info "' + InfoFile + '"', '',
+              SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Exit;
+  if not LoadStringsFromFile(InfoFile, Lines) then
+    Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Trim(Lines[I]);
+    { drop a UTF-8 byte-order mark, whichever way it was read }
+    if (Length(Line) > 0) and (Line[1] = #$FEFF) then
+      Delete(Line, 1, 1);
+    if Copy(Line, 1, 3) = #$EF#$BB#$BF then
+      Delete(Line, 1, 3);
+    if Pos('|', Line) > 1 then
+    begin
+      N := GetArrayLength(MediaFolders);
+      SetArrayLength(MediaFolders, N + 1);
+      MediaFolders[N] := Line;
+    end;
+  end;
+end;
+
+function FolderOf(const Entry: String): String;
+begin
+  Result := Copy(Entry, 1, Pos('|', Entry) - 1);
+end;
+
+function SizeText(const Entry: String): String;
+begin
+  Result := Copy(Entry, Pos('|', Entry) + 1, Length(Entry));
+end;
+
+procedure AskAboutMedia;
+var
+  Msg: String;
+  I: Integer;
+begin
+  DeleteMedia := False;
+  if GetArrayLength(MediaFolders) = 0 then
+    Exit;
+  Msg := 'Do you also want to delete your HomeWatch recordings, event pictures and saved faces?' + #13#10#13#10;
+  for I := 0 to GetArrayLength(MediaFolders) - 1 do
+    Msg := Msg + '    ' + FolderOf(MediaFolders[I]) + '   (' + SizeText(MediaFolders[I]) + ')' + #13#10;
+  Msg := Msg + #13#10 + 'Yes deletes these folders and everything in them. This can''t be undone.' + #13#10 +
+         'No keeps them, so you can copy or delete them yourself later.';
+  { silent uninstalls keep the recordings }
+  DeleteMedia := SuppressibleMsgBox(Msg, mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+end;
+
+{ Settings are always removed: config.yaml, its backup and the logs. }
+procedure RemoveSettings(const Root: String);
+var
+  I: Integer;
+begin
+  DeleteFile(Root + '\config.yaml');
+  DeleteFile(Root + '\config.yaml.bak');
+  DeleteFile(Root + '\config.yaml.tmp');
+  DeleteFile(Root + '\config.check.yaml');
+  DeleteFile(Root + '\homewatch.log');
+  for I := 1 to 9 do
+    DeleteFile(Root + '\homewatch.log.' + IntToStr(I));
+  DeleteFile(Root + '\stop.request');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Root: String;
+  I: Integer;
 begin
   if CurUninstallStep = usUninstall then
+  begin
+    ReadMediaFolders;
     StopHomeWatch(ExpandConstant('{app}\HomeWatch.exe'));
+    AskAboutMedia;
+  end;
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Root := ExpandConstant('{localappdata}\HomeWatch');
+    RemoveSettings(Root);
+    if DeleteMedia then
+      for I := 0 to GetArrayLength(MediaFolders) - 1 do
+        DelTree(FolderOf(MediaFolders[I]), True, True, True);
+    RemoveDir(Root);  { only goes if nothing is left in it }
+  end;
 end;
 
 [Messages]
-FinishedLabel=HomeWatch is installed. Your settings and recordings are kept in %LOCALAPPDATA%\HomeWatch, and uninstalling leaves them in place.
+FinishedLabel=HomeWatch is installed. Your settings and recordings are kept in %LOCALAPPDATA%\HomeWatch. Uninstalling removes the settings and asks before deleting any recordings.

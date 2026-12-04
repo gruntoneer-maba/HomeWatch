@@ -100,3 +100,45 @@ def test_broken_onnxruntime_falls_back_to_opencv(monkeypatch):
     _fake_ort(monkeypatch, fail_on=("DmlExecutionProvider", "CPUExecutionProvider"))
     monkeypatch.setattr(det, "YoloxDetector", lambda path, use_cuda=False: type("D", (), {})())
     assert det.make_detector("m.onnx", "auto").device == "OpenCV (CPU)"
+
+
+def test_gpu_runs_one_inference_at_a_time(monkeypatch):
+    """DirectML can't take Run() calls from several camera threads at once."""
+    import threading
+    import time
+
+    from homewatch.detector import make_detector
+
+    _fake_ort(monkeypatch)
+    d = make_detector("m.onnx", "directml")
+    busy, overlap = [0], [False]
+    real_run = d.sess.run
+
+    def run(*a):
+        busy[0] += 1
+        overlap[0] |= busy[0] > 1
+        time.sleep(0.02)
+        busy[0] -= 1
+        return real_run(*a)
+
+    d.sess.run = run
+    ts = [threading.Thread(target=d.detect, args=(np.zeros((360, 640, 3), np.uint8),)) for _ in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not overlap[0]
+
+
+def test_gpu_failure_while_running_switches_to_processor(monkeypatch):
+    """The field log: DirectML 'Unspecified error' after hours of running."""
+    from homewatch.detector import make_detector
+
+    calls = _fake_ort(monkeypatch)
+    d = make_detector("m.onnx", "directml")
+    assert d.device == "GPU (DirectML)"
+
+    def broken(*_a):
+        raise RuntimeError("DmlFusedNode_0_1 80004005 Unspecified error")
+
+    d.sess.run = broken
+    dets = d.detect(np.zeros((360, 640, 3), np.uint8))
+    assert dets and d.device == "CPU" and calls[-1] == ["CPUExecutionProvider"]

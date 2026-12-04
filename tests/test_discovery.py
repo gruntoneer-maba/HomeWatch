@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from homewatch import discovery
-from homewatch.config import CameraConfig, append_camera, load_config
+from homewatch.config import CameraConfig, load_config, save_config
 from homewatch.desktop import ensure_config
 from tests.test_web import client, csrf, login  # noqa: F401 - fixture reuse
 
@@ -282,31 +282,42 @@ def _cam(name="Garage", url="rtsp://admin:p%40ss@192.168.1.60:554/stream1"):
     return CameraConfig(name=name, url=url)
 
 
-def test_append_camera_to_windows_config(tmp_path):
+def _add_and_save(path, cam):
+    """What Add camera does: start it, then save the settings like the Settings pages."""
+    cfg = load_config(path)
+    cfg.cameras.append(cam)
+    save_config(cfg)
+
+
+def test_add_camera_to_windows_config(tmp_path):
     path, _ = ensure_config(tmp_path, tmp_path / "models")
-    append_camera(path, _cam())
-    append_camera(path, _cam("Back Garden", "rtsp://192.168.1.61/stream2"))
+    _add_and_save(path, _cam())
+    _add_and_save(path, _cam("Back Garden", "rtsp://192.168.1.61/stream2"))
     cfg = load_config(path)
     assert [c.name for c in cfg.cameras] == ["Garage", "Back Garden"]
     assert cfg.cameras[0].url == "rtsp://admin:p%40ss@192.168.1.60:554/stream1"
-    assert "# Add your cameras below" in path.read_text(encoding="utf-8")  # comments kept
+    assert "# Add your cameras below" in (tmp_path / "config.yaml.bak").read_text(encoding="utf-8")
 
 
-def test_append_camera_to_example_config(tmp_path, monkeypatch):
+def test_add_camera_after_settings_page_saved(tmp_path):
+    """The bug from the field: once Settings had saved the file, Add camera couldn't."""
+    path, _ = ensure_config(tmp_path, tmp_path / "models")
+    _add_and_save(path, _cam("Shed HD", "rtsp://192.168.1.62/stream1"))   # file now in saved layout
+    assert "\n- name: Shed HD" in path.read_text(encoding="utf-8")
+    _add_and_save(path, _cam())
+    assert [c.name for c in load_config(path).cameras] == ["Shed HD", "Garage"]
+
+
+def test_add_camera_to_example_config_keeps_env_secrets(tmp_path, monkeypatch):
     path = tmp_path / "config.yaml"
     path.write_text(open("config.example.yaml", encoding="utf-8").read(), encoding="utf-8")
     monkeypatch.setenv("HOMEWATCH_PASSWORD", "long-enough")
-    append_camera(path, _cam())
+    monkeypatch.setenv("FRONT_CAM_PASSWORD", "front-secret")
+    _add_and_save(path, _cam())
     cfg = load_config(path)
     assert [c.name for c in cfg.cameras] == ["Front Door", "Driveway", "Garage"]
     assert cfg.cameras[1].face_recognition is False and cfg.mqtt.enabled is True
-
-
-def test_append_camera_without_cameras_key(tmp_path):
-    path = tmp_path / "config.yaml"
-    path.write_text("data_dir: data\nweb:\n  password: long-enough\n", encoding="utf-8")
-    append_camera(path, _cam())
-    assert load_config(path).cameras[0].name == "Garage"
+    assert "front-secret" not in path.read_text(encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- web API
@@ -371,7 +382,7 @@ def test_add_camera_saves_and_starts(client, tmp_path):
     r = _post(client, "/cameras/add", {"name": "Garage", "url": "rtsp://admin:pw@192.168.1.60:554/stream1"})
     assert r.status_code == 200 and r.json["saved"] and r.json["slug"] == "garage"
     assert "garage" in client.hw.workers
-    assert [c.name for c in load_config(path).cameras] == ["Garage"]
+    assert [c.name for c in load_config(path).cameras] == ["Front Door", "Garage"]   # the file matches what runs
     assert "Garage" in client.get("/").text
     dup = _post(client, "/cameras/add", {"name": "Garage", "url": "rtsp://192.168.1.61/x"})
     assert dup.status_code == 400
