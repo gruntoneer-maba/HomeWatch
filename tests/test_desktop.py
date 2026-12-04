@@ -135,3 +135,55 @@ def test_clipboard_is_windows_only():
     import os
     if os.name != "nt":
         assert desktop.copy_to_clipboard("x") is False
+
+
+# --------------------------------------------------------------------------- uninstalling
+
+def test_uninstall_lists_data_and_recordings_folders(tmp_path, monkeypatch):
+    from homewatch.config import load_config, save_config
+
+    monkeypatch.setattr(desktop.Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr(desktop, "install_dir", lambda: tmp_path / "Programs" / "HomeWatch")
+    path, _ = desktop.ensure_config(tmp_path / "root", tmp_path / "models")
+    (tmp_path / "root" / "data" / "snapshots").mkdir(parents=True)
+    (tmp_path / "root" / "data" / "snapshots" / "1.jpg").write_bytes(b"x" * 2048)
+    rec = tmp_path / "bigdrive" / "HomeWatch clips"
+    rec.mkdir(parents=True)
+    cfg = load_config(path)
+    cfg.recordings_dir = str(rec)
+    save_config(cfg)
+    got = desktop.media_folders(path)
+    assert [p for p, _ in got] == [(tmp_path / "root" / "data").resolve(), rec.resolve()]
+    out = tmp_path / "info.txt"
+    desktop.write_uninstall_info(path, out)
+    raw = out.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")                       # UTF-8 with BOM for the uninstaller
+    lines = raw.decode("utf-8-sig").splitlines()
+    assert lines[0] == f"{(tmp_path / 'root' / 'data').resolve()}|2 KB" and lines[1].startswith(f"{rec.resolve()}|")
+
+
+def test_uninstall_never_offers_dangerous_folders(tmp_path, monkeypatch):
+    from homewatch.config import load_config, save_config
+
+    home = tmp_path / "home"
+    (home / "Documents").mkdir(parents=True)
+    monkeypatch.setattr(desktop.Path, "home", lambda: home)
+    monkeypatch.setattr(desktop, "install_dir", lambda: tmp_path / "Programs" / "HomeWatch")
+    path, _ = desktop.ensure_config(tmp_path / "root", tmp_path / "models")
+    cfg = load_config(path)
+    for bad in (str(home), str(home / "Documents"), str(tmp_path), "/"):
+        cfg.recordings_dir = bad
+        save_config(cfg)
+        folders = [p for p, _ in desktop.media_folders(path)]
+        assert folders == [(tmp_path / "root" / "data").resolve()], bad
+    # recordings inside the data folder: listed once
+    cfg.recordings_dir = str(tmp_path / "root" / "data" / "clips")
+    (tmp_path / "root" / "data" / "clips").mkdir(parents=True)
+    save_config(cfg)
+    assert [p for p, _ in desktop.media_folders(path)] == [(tmp_path / "root" / "data").resolve()]
+
+
+def test_uninstall_info_without_settings(tmp_path):
+    out = tmp_path / "info.txt"
+    desktop.write_uninstall_info(tmp_path / "missing.yaml", out)
+    assert out.read_text(encoding="utf-8-sig") == ""

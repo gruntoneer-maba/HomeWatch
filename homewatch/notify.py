@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import socket
 import threading
 import time
+import uuid
 
 from .config import CameraConfig, MqttConfig, WebhookConfig
 
@@ -24,23 +26,36 @@ class MqttPublisher:
         self.cfg = cfg
         self.cameras = cameras
         self.avail = f"{cfg.base_topic}/status"
+        # A broker disconnects a client when another one connects with the same ID, and both
+        # then keep reconnecting. So each copy of HomeWatch gets its own ID.
+        client_id = f"homewatch-{socket.gethostname()[:20]}-{uuid.uuid4().hex[:6]}"
         try:
-            self.client = paho.Client(paho.CallbackAPIVersion.VERSION2, client_id="homewatch")
+            self.client = paho.Client(paho.CallbackAPIVersion.VERSION2, client_id=client_id)
         except AttributeError:  # paho < 2
-            self.client = paho.Client(client_id="homewatch")
+            self.client = paho.Client(client_id=client_id)
         if cfg.username:
             self.client.username_pw_set(cfg.username, cfg.password)
         self.client.will_set(self.avail, "offline", retain=True)
         self.client.on_connect = self._on_connect
+        self.client.on_disconnect = self._on_disconnect
+        self._connected_once = False
         self.client.reconnect_delay_set(1, 60)
         self.client.connect_async(cfg.host, cfg.port, keepalive=60)
         self.client.loop_start()
 
     def _on_connect(self, client, *_args, **_kw):
-        log.info("MQTT connected to %s:%s", self.cfg.host, self.cfg.port)
+        log.log(logging.DEBUG if self._connected_once else logging.INFO,
+                "MQTT connected to %s:%s", self.cfg.host, self.cfg.port)
+        self._connected_once = True
         client.publish(self.avail, "online", retain=True)
         for cam in self.cameras:
             self._discovery(cam)
+
+    def _on_disconnect(self, _client, _userdata, *args, **_kw):
+        # paho 2: (flags, reason_code, properties); paho 1: (rc)
+        reason = args[1] if len(args) >= 2 else (args[0] if args else "")
+        if str(reason) not in ("0", "Success", "Normal disconnection"):
+            log.warning("MQTT connection to %s:%s lost (%s) - reconnecting", self.cfg.host, self.cfg.port, reason)
 
     def _discovery(self, cam: CameraConfig):
         p, b, s = self.cfg.discovery_prefix, self.cfg.base_topic, cam.slug

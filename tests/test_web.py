@@ -98,3 +98,29 @@ def test_upload_photo(client, frames):
 def test_open_redirect_blocked(client):
     r = client.post("/login?next=//evil.com", data={"username": "admin", "password": "testpassword"})
     assert r.headers["Location"] == "/"
+
+
+def test_mqtt_client_id_is_unique_and_drops_are_logged(monkeypatch, caplog):
+    import types
+
+    from homewatch import notify
+    from homewatch.config import MqttConfig
+
+    made = []
+
+    class FakeClient:
+        def __init__(self, *a, client_id=None, **kw):
+            made.append(client_id)
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+    fake = types.SimpleNamespace(Client=FakeClient, CallbackAPIVersion=types.SimpleNamespace(VERSION2=2))
+    monkeypatch.setattr(notify, "paho", fake)
+    a = notify.MqttPublisher(MqttConfig(enabled=True), [])
+    notify.MqttPublisher(MqttConfig(enabled=True), [])
+    assert made[0] != made[1] and made[0].startswith("homewatch-") and made[0] != "homewatch"
+    with caplog.at_level("WARNING"):
+        a._on_disconnect(None, None, {}, "Session taken over", None)
+        a._on_disconnect(None, None, {}, "Normal disconnection", None)
+    assert [r.message for r in caplog.records if "lost" in r.message] == [
+        "MQTT connection to localhost:1883 lost (Session taken over) - reconnecting"]

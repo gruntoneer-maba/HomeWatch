@@ -334,6 +334,76 @@ def show_password(password: str, cfg_path: Path, first_start: bool) -> None:
             _dialog(APP_NAME, f"Couldn't copy it. Type it in instead:\n\n    {password}")
 
 
+# ------------------------------------------------------------------ uninstalling
+def _folder_bytes(path: Path) -> int:
+    total = 0
+    for dirpath, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(dirpath, f))
+            except OSError:
+                pass
+    return total
+
+
+def _human(n: int) -> str:
+    size = float(n)
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit in ("bytes", "KB") else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{size:.1f} TB"
+
+
+def _never_delete() -> list[Path]:
+    """Folders the uninstaller must never offer to delete, whatever the settings say."""
+    out = [Path.home(), install_dir()]
+    for var in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "USERPROFILE",
+                "LOCALAPPDATA", "APPDATA", "OneDrive", "PUBLIC"):
+        if os.environ.get(var):
+            out.append(Path(os.environ[var]))
+    for name in ("Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music"):
+        out.append(Path.home() / name)
+    return [p.resolve() for p in out]
+
+
+def media_folders(cfg_path: Path) -> list[tuple[Path, int]]:
+    """The data and recordings folders HomeWatch uses, with their sizes, for the uninstaller.
+
+    Only folders that exist and are safe to delete whole: never a drive root, the user's home,
+    a standard Windows folder, or a folder holding the others (e.g. a whole D: data drive)."""
+    from .config import load_config
+
+    try:
+        cfg = load_config(cfg_path)
+    except Exception:  # noqa: BLE001 - unreadable settings: fall back to the default data folder
+        default = cfg_path.parent / "data"
+        candidates = [default]
+    else:
+        candidates = [cfg.data_path, cfg.clips_path]
+    blocked = _never_delete()
+    found: list[Path] = []
+    for raw in candidates:
+        try:
+            p = Path(raw).expanduser().resolve()
+        except OSError:
+            continue
+        if not p.is_dir() or p.parent == p or p in blocked:
+            continue
+        if any(b.is_relative_to(p) for b in blocked):   # it would take a protected folder with it
+            continue
+        if any(p == f or p.is_relative_to(f) for f in found):
+            continue                                       # already inside a listed folder
+        found = [f for f in found if not f.is_relative_to(p)] + [p]
+    return [(p, _folder_bytes(p)) for p in found]
+
+
+def write_uninstall_info(cfg_path: Path, out: Path) -> None:
+    """One 'folder|size' line per media folder, read by the uninstaller (installer.iss)."""
+    lines = [f"{p}|{_human(n)}" for p, n in media_folders(cfg_path)] if cfg_path.exists() else []
+    out.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8-sig")
+
+
 def open_file(path: Path) -> None:
     if os.name == "nt":
         os.startfile(str(path))  # type: ignore[attr-defined]  # opens in Notepad or the YAML editor
@@ -359,6 +429,7 @@ def main(argv=None) -> int:
     ap.add_argument("--reset-password", action="store_true", help="set a new random web password")
     ap.add_argument("--no-browser", action="store_true", help="don't open the web page")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--uninstall-info", metavar="FILE", help=argparse.SUPPRESS)  # used by the uninstaller
     args = ap.parse_args(argv)
 
     root = app_root()
@@ -369,6 +440,9 @@ def main(argv=None) -> int:
 
     if args.stop:
         request_stop(root)
+        return 0
+    if args.uninstall_info:
+        write_uninstall_info(root / "config.yaml", Path(args.uninstall_info))
         return 0
 
     cfg_path, first_password = ensure_config(root, bundled_models_dir())

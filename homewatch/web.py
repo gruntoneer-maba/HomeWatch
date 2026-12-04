@@ -20,7 +20,7 @@ from werkzeug.security import check_password_hash
 
 from . import __version__, discovery
 from .app import HomeWatch
-from .config import DEFAULT_OBJECTS, CameraConfig, append_camera
+from .config import DEFAULT_OBJECTS, CameraConfig
 from .faces import Face
 from .throttle import LoginThrottle
 
@@ -474,17 +474,16 @@ def create_app(hw: HomeWatch) -> Flask:
                            face_recognition=bool(b.get("face_recognition", True)))
         if any(c.slug == cam.slug for c in hw.cfg.cameras):
             return _bad(f"There's already a camera called {name!r}.")
-        saved = False
-        if hw.cfg.source:
-            try:
-                append_camera(hw.cfg.source, cam)
-                saved = True
-            except Exception:  # noqa: BLE001 - still start it; the page says it won't survive a restart
-                app.logger.warning("Couldn't save the new camera to %s", hw.cfg.source, exc_info=True)
         try:
             hw.add_camera(cam)
         except ValueError:
             return _bad(f"There's already a camera called {name!r}.")
+        saved = False
+        try:
+            # same writer as the Settings pages: keeps ${ENV} secrets and a .bak of a hand-written file
+            saved = hw.save()
+        except Exception:  # noqa: BLE001 - it's running; the page says it won't survive a restart
+            app.logger.warning("Couldn't save the new camera to %s", hw.cfg.source, exc_info=True)
         return jsonify(ok=True, slug=cam.slug, saved=saved)
 
     # ----------------------------------------------------------------- JSON API
