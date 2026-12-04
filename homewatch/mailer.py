@@ -54,11 +54,17 @@ KINDS = {
     "known_person": "Someone you know arrives",
     "event_start": "Anything detected (person, car, animal...)",
 }
-_EMAIL = re.compile(r"^[^@\s<>,;\"']+@[^@\s<>,;\"']+\.[^@\s<>,;\"']+$")
+_BAD_CHARS = set(" \t\r\n<>,;\"'()[]\\")
 
 
 def valid_address(addr: str) -> bool:
-    return bool(_EMAIL.match(addr or "")) and len(addr) <= 254
+    """name@domain.tld, checked with plain string tests (no regular expression to slow down)."""
+    addr = addr or ""
+    if not 3 <= len(addr) <= 254 or addr.count("@") != 1 or any(c in _BAD_CHARS for c in addr):
+        return False
+    local, domain = addr.split("@")
+    labels = domain.split(".")
+    return bool(local) and len(labels) >= 2 and all(labels) and not local.startswith(".")
 
 
 def parse_recipients(text: str) -> tuple[list[str], list[str]]:

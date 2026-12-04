@@ -224,3 +224,15 @@ def test_email_settings_page(smtp, tmp_path):
     assert "must start with http" in post("/settings/email", host="x.example", link_base="ftp://x")
     assert "app-pass" not in client.get("/settings/system/config.json").text
     hw.notifier.close()
+
+
+def test_address_check_is_fast_and_strict():
+    import time as _t
+
+    for good in ("me@example.com", "first.last+cctv@sub.example.ie"):
+        assert mailer.valid_address(good), good
+    for bad in ("me@", "@x.ie", "me@x", "me@x..ie", "a@b@c.ie", "me @x.ie", "me@x.ie\r\nBcc: y@z.ie", "<me@x.ie>"):
+        assert not mailer.valid_address(bad), bad
+    start = _t.perf_counter()
+    mailer.valid_address("!@!." + "!." * 100_000)          # the pattern CodeQL warned about
+    assert _t.perf_counter() - start < 0.5
