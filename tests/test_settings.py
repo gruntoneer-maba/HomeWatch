@@ -255,3 +255,17 @@ def test_folder_rules(tmp_path):
         assert "system folder" in safe_folder("/etc/homewatch", ["/"])[0]
         assert safe_folder("/srv")[0] != ""                          # a data area itself, not a folder in it
     assert safe_folder(str(tmp_path / "x"), [])[0] != "" or str(tmp_path).startswith(os.path.expanduser("~"))
+
+
+def test_default_camera_login_setting(sc):
+    r = post(sc, "/settings/cameras/default-login", username="admin", password="nvr-pass")
+    assert "Default camera login saved" in r.text and "nvr-pass" not in r.text
+    assert (saved(sc).discovery.username, saved(sc).discovery.password) == ("admin", "nvr-pass")
+    post(sc, "/settings/cameras/default-login", username="admin", password="")       # blank keeps it
+    assert saved(sc).discovery.password == "nvr-pass"
+    post(sc, "/settings/cameras/default-login", username="other", password="")       # new user: no old password
+    assert saved(sc).discovery.password == ""
+    post(sc, "/settings/cameras/default-login", username="x", clear="1")
+    assert saved(sc).discovery.username == ""
+    post(sc, "/settings/cameras/default-login", username="admin", password="nvr-pass")
+    assert "nvr-pass" not in sc.get("/settings/system/config.json").text

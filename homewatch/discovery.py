@@ -309,7 +309,8 @@ def with_credentials(url: str, user: str, password: str) -> str:
     host = parts.hostname or ""
     if ":" in host:
         host = f"[{host}]"
-    netloc = f"{quote(user, safe='')}:{quote(password, safe='')}@{host}"
+    # no password: "user@host", so a saved default password can be added on the server later
+    netloc = f"{quote(user, safe='')}:{quote(password, safe='')}@{host}" if password else f"{quote(user, safe='')}@{host}"
     if parts.port:
         netloc += f":{parts.port}"
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
@@ -336,6 +337,69 @@ def find_rtsp_paths(host: str, port: int, user: str, password: str, timeout: flo
         elif res.status == 0 and tried == 1:
             return {"found": [], "tried": tried, "error": f"No answer on port {port} ({res.error})."}
     return {"found": found, "tried": tried, "error": "" if found else "No known stream path answered."}
+
+
+# --------------------------------------------------------------------------- NVR channels
+
+# Address patterns for recorders (NVRs/DVRs) that give every channel its own RTSP path.
+# {ch} = channel number, {ch2} = two digits. Main stream first, then sub-stream.
+NVR_PATTERNS = [
+    ("Dahua / Amcrest / Lorex", "/cam/realmonitor?channel={ch}&subtype=0", "/cam/realmonitor?channel={ch}&subtype=1"),
+    ("Hikvision / Annke / HiLook", "/Streaming/Channels/{ch}01", "/Streaming/Channels/{ch}02"),
+    ("Reolink", "/h264Preview_{ch2}_main", "/h264Preview_{ch2}_sub"),
+    ("Uniview", "/unicast/c{ch}/s0/live", "/unicast/c{ch}/s1/live"),
+]
+MAX_CHANNELS = 64
+
+
+def _channel_path(template: str, ch: int) -> str:
+    return template.format(ch=ch, ch2=f"{ch:02d}")
+
+
+def find_nvr_channels(host: str, port: int, user: str, password: str, channels: int = 16,
+                      stream: str = "sub", timeout: float = 3.0, workers: int = 4,
+                      patterns=NVR_PATTERNS) -> dict:
+    """Probe channels 1..channels of a recorder. Works out the maker from channel 1, then asks for
+    each channel's main and/or sub-stream, a few at a time so the recorder isn't flooded."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    check_private_host(host)
+    channels = max(1, min(MAX_CHANNELS, int(channels)))
+    which = {"main": (1,), "sub": (2,), "both": (1, 2)}.get(stream, (2,))
+    chosen = None
+    for pattern in patterns:  # which maker is it? channel 1 main or sub answers
+        for idx in (1, 2):
+            res = rtsp_describe(host, port, _channel_path(pattern[idx], 1), user, password, timeout)
+            if res.status == 401:
+                return {"found": [], "maker": "", "error": "The recorder rejected this username or password." if user
+                        else "The recorder needs its username and password."}
+            if res.status == 0 and pattern is patterns[0] and idx == 1:
+                return {"found": [], "maker": "", "error": f"No answer on port {port} ({res.error})."}
+            if res.status == 200:
+                chosen = pattern
+                break
+        if chosen:
+            break
+    if not chosen:
+        return {"found": [], "maker": "", "error": "This doesn't answer like a known recorder (Dahua, Hikvision, "
+                                                   "Reolink, Uniview). Try Find video address instead."}
+
+    jobs = [(ch, idx) for ch in range(1, channels + 1) for idx in which]
+
+    def probe(job):
+        ch, idx = job
+        path = _channel_path(chosen[idx], ch)
+        return ch, idx, path, rtsp_describe(host, port, path, user, password, timeout).status
+
+    found = []
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, 8))) as pool:
+        for ch, idx, path, status in pool.map(probe, jobs):
+            if status == 200:
+                found.append({"channel": ch, "stream": "main" if idx == 1 else "sub", "path": path,
+                              "maker": chosen[0],
+                              "url": with_credentials(f"rtsp://{host}:{port}{path}", user, password)})
+    return {"found": found, "maker": chosen[0], "channels": channels,
+            "error": "" if found else "The recorder answered but no channel had video."}
 
 
 # --------------------------------------------------------------------------- ONVIF

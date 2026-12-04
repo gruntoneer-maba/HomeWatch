@@ -2,25 +2,49 @@
 {% block body %}
 <div class="cols" style="grid-template-columns:minmax(0,1fr) minmax(300px,380px);align-items:start">
   <div class="stack" style="gap:16px">
-    {% if unknown %}
-    <section class="panel">
-      <div class="panel-head"><h2>Waiting for a name</h2><span class="small muted">{{ unknown|length }} face{{ '' if unknown|length == 1 else 's' }}</span></div>
-      <p class="muted" style="margin:-6px 0 14px">Name the people you know. Dismiss strangers and delivery drivers.</p>
-      <section class="faces">
-      {% for u in unknown %}
-        <div class="face">
-          <a href="/events/{{ u.event_id }}" title="See the event"><img src="/media/unknown/{{ u.id }}" alt="Unknown face"></a>
-          <form method="post" action="/faces/unknown/{{ u.id }}/enrol">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input name="name" list="known" placeholder="Name" required aria-label="Name"><button class="primary sm">Save</button>
-          </form>
-          <form method="post" action="/faces/unknown/{{ u.id }}/dismiss" style="margin-top:2px">
-            <input type="hidden" name="csrf" value="{{ csrf }}"><button class="link small" style="padding:4px 2px">Dismiss</button></form>
+    <form class="panel" method="post" action="/faces/gallery/assign" id="gallery">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="panel-head"><h2>Face gallery</h2><span class="small muted">{{ total }} face{{ '' if total == 1 else 's' }} waiting</span></div>
+      <p class="muted" style="margin:-6px 0 12px">Every face the cameras don't recognise is collected here. Look-alike faces are grouped.
+        Tick the ones of someone you know, give a name, and HomeWatch recognises them from then on.</p>
+      {% if groups %}
+      <div class="gallery-bar">
+        <span class="small" data-count>None selected</span>
+        <input name="name" list="known" placeholder="Name, e.g. Ana" aria-label="Name for the selected faces" style="max-width:220px">
+        <button class="primary sm">Add to known</button>
+        <button class="sm ghost" formaction="/faces/gallery/dismiss" formnovalidate onclick="return confirm('Remove the selected faces from the gallery?')">Remove</button>
+        <span class="spacer"></span>
+        <button type="button" class="sm ghost" data-clear>Clear selection</button>
+      </div>
+      {% for g in groups if g.faces|length > 1 or g.suggest %}
+      <div class="face-group">
+        <div class="row" style="margin:14px 0 8px">
+          <b>{{ 'Probably the same person' if g.faces|length > 1 else 'Seen once' }}</b>
+          <span class="small muted">{{ g.faces|length }} photo{{ '' if g.faces|length == 1 else 's' }}</span>
+          {% if g.suggest %}<button type="button" class="sm" data-suggest="{{ g.suggest }}">Looks like {{ g.suggest }}: add</button>{% endif %}
+          <button type="button" class="sm ghost" data-group>{{ 'Select all ' ~ g.faces|length if g.faces|length > 1 else 'Select it' }}</button>
         </div>
+        <div class="gallery">{% for f in g.faces %}{% include "_gface.html" %}{% endfor %}</div>
+      </div>
       {% endfor %}
-      </section>
-    </section>
-    {% endif %}
+      {% set ones = [] %}{% for g in groups if g.faces|length == 1 and not g.suggest %}{% set _ = ones.append(g.faces[0]) %}{% endfor %}
+      {% if ones %}
+      <div class="face-group">
+        <div class="row" style="margin:18px 0 8px">
+          <b>Seen once</b><span class="small muted">{{ ones|length }} face{{ '' if ones|length == 1 else 's' }}</span>
+          <button type="button" class="sm ghost" data-group>Select all {{ ones|length }}</button>
+        </div>
+        <div class="gallery">{% for f in ones %}{% include "_gface.html" %}{% endfor %}</div>
+      </div>
+      {% endif %}
+      <nav class="pagination">
+        <span>{% if page > 1 %}<a class="btn sm" href="/faces?page={{ page - 1 }}">Newer faces</a>{% endif %}</span>
+        <span>{% if more %}<a class="btn sm" href="/faces?page={{ page + 1 }}">Older faces</a>{% endif %}</span>
+      </nav>
+      {% else %}
+      <div class="empty"><h3>No faces waiting</h3><p>Faces the cameras don't recognise appear here by themselves.</p></div>
+      {% endif %}
+    </form>
     <section class="panel">
       <div class="panel-head"><h2>People HomeWatch knows</h2><span class="small muted">{{ people|length }}</span></div>
       {% for name, samples in people.items() %}
@@ -53,4 +77,35 @@
   </form>
 </div>
 <datalist id="known">{% for p in people %}<option>{{ p }}</option>{% endfor %}</datalist>
+<script>
+(() => {
+  const form = document.getElementById("gallery");
+  if (!form) return;
+  const boxes = () => [...form.querySelectorAll('input[name="ids"]')];
+  const count = form.querySelector("[data-count]");
+  const paint = () => {
+    const n = boxes().filter((b) => b.checked).length;
+    count.textContent = n ? `${n} selected` : "None selected";
+    boxes().forEach((b) => b.closest(".gface").classList.toggle("sel", b.checked));
+  };
+  form.addEventListener("change", paint);
+  form.querySelectorAll("[data-group]").forEach((btn) => btn.addEventListener("click", () => {
+    const g = [...btn.closest(".face-group").querySelectorAll('input[name="ids"]')];
+    const on = !g.every((b) => b.checked);
+    g.forEach((b) => b.checked = on); paint();
+  }));
+  form.querySelectorAll("[data-suggest]").forEach((btn) => btn.addEventListener("click", () => {
+    boxes().forEach((b) => b.checked = false);
+    btn.closest(".face-group").querySelectorAll('input[name="ids"]').forEach((b) => b.checked = true);
+    form.querySelector('input[name="name"]').value = btn.dataset.suggest;
+    paint();
+    form.querySelector('input[name="name"]').focus();
+  }));
+  form.querySelector("[data-clear]").addEventListener("click", () => { boxes().forEach((b) => b.checked = false); paint(); });
+  form.addEventListener("submit", (e) => {
+    if (!boxes().some((b) => b.checked)) { e.preventDefault(); count.textContent = "Tick some faces first"; }
+  });
+  paint();
+})();
+</script>
 {% endblock %}

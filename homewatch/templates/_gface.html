@@ -1,0 +1,6 @@
+<label class="gface" title="{{ f.camera }}{{ ', ' if f.camera }}{{ f.started|day }} {{ f.started|time }}">
+  <input type="checkbox" name="ids" value="{{ f.id }}">
+  <img loading="lazy" src="/media/unknown/{{ f.id }}" alt="Unknown face from {{ f.camera or 'a camera' }}">
+  <span class="cap">{{ f.camera or 'Camera' }}<br>{{ f.started|day }} {{ f.started|time }}</span>
+  <a class="ev-link" href="/events/{{ f.event_id }}" title="See the event" aria-label="See the event"><svg class="icon sm"><use href="#i-events"/></svg></a>
+</label>

@@ -137,3 +137,62 @@ def test_theme_setting_reaches_pages(client, theme):
     login(client)
     client.hw.cfg.ui.theme = theme
     assert f'data-theme-pref="{theme}"' in client.get("/").text
+
+
+# --------------------------------------------------------------------------- face gallery
+
+def _unknown(hw, eid, vec_index, n=1):
+    import cv2
+    import numpy as np
+
+    folder = hw.cfg.data_path / "unknown_faces"
+    folder.mkdir(parents=True, exist_ok=True)
+    ids = []
+    for k in range(n):
+        name = f"{eid}_{vec_index}_{k}.jpg"
+        cv2.imwrite(str(folder / name), np.full((112, 112, 3), 90 + vec_index, np.uint8))
+        e = np.zeros(128, np.float32)
+        e[vec_index] = 1.0
+        e[(vec_index + 1) % 128] = 0.1 * k          # near-identical photos of one person
+        np.save(folder / name.replace(".jpg", ".npy"), e / np.linalg.norm(e))
+        ids.append(hw.store.add_unknown_face(eid, name))
+    return ids
+
+
+def test_gallery_groups_look_alikes_and_suggests_names(client):
+    import numpy as np
+
+    from homewatch.faces import Face
+
+    hw = client.hw
+    eid = _recent(hw)
+    a = _unknown(hw, eid, 10, n=3)
+    b = _unknown(hw, eid, 20, n=1)
+    e = np.zeros(128, np.float32); e[20] = 1
+    hw.facedb.add("Ana", Face((0, 0, 1, 1), 1, e * 0.6 + np.eye(128, dtype=np.float32)[21] * 0.8, np.zeros((8, 8, 3), np.uint8)))
+    login(client)
+    html = client.get("/faces").text
+    assert "Face gallery" in html and "Probably the same person" in html and "3 photos" in html
+    assert "Looks like Ana: add" in html
+    assert all(f'value="{i}"' in html for i in a + b)
+
+
+def test_gallery_add_selected_to_known_and_remove(client):
+    hw = client.hw
+    eid = _recent(hw, unknown=3)
+    ids = _unknown(hw, eid, 30, n=3)
+    login(client)
+    t = csrf(client)
+    r = client.post("/faces/gallery/assign", data={"csrf": t, "ids": [str(i) for i in ids[:2]], "name": "  Postman  Pat "},
+                    follow_redirects=True)
+    assert "Added 2 photos to Postman Pat" in r.text
+    assert len(hw.facedb.people()["Postman Pat"]) == 2
+    ev = hw.store.get(eid)
+    assert "Postman Pat" in ev["people"] and ev["unknown_faces"] == 1        # the event now names them
+    left = [f["id"] for f in hw.store.face_gallery()]
+    assert ids[2] in left and ids[0] not in left
+    assert not (hw.cfg.data_path / "unknown_faces" / f"{eid}_30_0.jpg").exists()
+    r = client.post("/faces/gallery/dismiss", data={"csrf": t, "ids": [str(ids[2])]}, follow_redirects=True)
+    assert "Removed 1 face" in r.text and hw.store.count_unknown_faces() == len(left) - 1
+    r = client.post("/faces/gallery/assign", data={"csrf": t, "ids": [], "name": "X"}, follow_redirects=True)
+    assert "Choose some faces" in r.text

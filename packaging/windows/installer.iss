@@ -72,6 +72,7 @@ end;
 var
   MediaFolders: TArrayOfString;
   DeleteMedia: Boolean;
+  KeepSettings: Boolean;
 
 { Ask HomeWatch which data and recordings folders it uses (it reads config.yaml and leaves out
   anything unsafe to delete whole, such as a drive root or a standard Windows folder).
@@ -135,7 +136,20 @@ begin
   DeleteMedia := SuppressibleMsgBox(Msg, mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
 end;
 
-{ Settings are always removed: config.yaml, its backup and the logs. }
+procedure AskAboutSettings;
+begin
+  KeepSettings := False;
+  if not FileExists(ExpandConstant('{localappdata}\HomeWatch\config.yaml')) then
+    Exit;
+  { silent uninstalls remove the settings }
+  KeepSettings := SuppressibleMsgBox(
+    'Keep your HomeWatch settings?' + #13#10#13#10 +
+    'They hold your cameras, sign-in, Home Assistant connection and other choices, so a later install ' +
+    'can carry on where you left off.' + #13#10#13#10 +
+    'Yes keeps them. No deletes them.', mbConfirmation, MB_YESNO or MB_DEFBUTTON1, IDNO) = IDYES;
+end;
+
+{ Settings: config.yaml, its backup and the logs. }
 procedure RemoveSettings(const Root: String);
 var
   I: Integer;
@@ -159,12 +173,14 @@ begin
   begin
     ReadMediaFolders;
     StopHomeWatch(ExpandConstant('{app}\HomeWatch.exe'));
+    AskAboutSettings;
     AskAboutMedia;
   end;
   if CurUninstallStep = usPostUninstall then
   begin
     Root := ExpandConstant('{localappdata}\HomeWatch');
-    RemoveSettings(Root);
+    if not KeepSettings then
+      RemoveSettings(Root);
     if DeleteMedia then
       for I := 0 to GetArrayLength(MediaFolders) - 1 do
         DelTree(FolderOf(MediaFolders[I]), True, True, True);
@@ -173,4 +189,4 @@ begin
 end;
 
 [Messages]
-FinishedLabel=HomeWatch is installed. Your settings and recordings are kept in %LOCALAPPDATA%\HomeWatch. Uninstalling removes the settings and asks before deleting any recordings.
+FinishedLabel=HomeWatch is installed. Your settings and recordings are kept in %LOCALAPPDATA%\HomeWatch. Uninstalling asks whether to keep the settings and recordings.

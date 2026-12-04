@@ -1,39 +1,53 @@
 {% extends "base.html" %}
 
 {% block body %}
-<div class="card">
-  <h2>Find cameras on your network</h2>
+<section class="panel">
+  <h2 class="section-title">Find cameras and recorders on your network</h2>
   <p class="muted">HomeWatch asks ONVIF cameras to announce themselves, and can also scan your home network for
     devices with a video (RTSP) port open. It only looks at private home addresses and never guesses passwords.</p>
-  <div class="filters">
-    <label class="check"><input type="checkbox" id="doscan" checked> Also scan</label>
-    <input id="subnet" value="{{ subnet }}" size="18" aria-label="Network to scan, e.g. 192.168.1.0/24">
-    <button id="scan">Find cameras</button>
+  <div class="filters" style="margin-top:12px">
+    <label class="check" style="align-items:center"><input type="checkbox" id="doscan" checked> Also scan</label>
+    <input id="subnet" value="{{ subnet }}" size="18" aria-label="Network to scan, e.g. 192.168.1.0/24" style="max-width:200px">
+    <button class="primary" id="scan"><svg class="icon sm"><use href="#i-search"/></svg>Find cameras</button>
     <span id="scanstate" class="muted" aria-live="polite"></span>
   </div>
-</div>
+  <p class="small muted" style="margin:12px 0 0">
+    {% if default_user %}Leave the login boxes empty to use your default camera login ({{ default_user }}{{ '' if default_password_set else ', no password' }}).
+    {% else %}Tip: save the login your cameras share as a <a href="/settings/cameras">default camera login</a>, so you don't have to type it for each one.{% endif %}
+  </p>
+</section>
 
-<section id="results"></section>
+<section id="results" style="margin-top:16px"></section>
 
-<details class="card">
-  <summary>Know the address already? Enter it by hand</summary>
+<details class="panel" style="margin-top:16px">
+  <summary style="cursor:pointer;font-weight:500">Know the address already? Enter it by hand</summary>
   <p class="small muted" style="margin:10px 0 0">Know the full RTSP address? <a href="/settings/cameras/new">Add the camera by address</a> instead.</p>
-  <div class="filters" style="margin-top:8px">
-    <input id="manual-ip" placeholder="Camera IP, e.g. 192.168.1.50" size="22">
-    <input id="manual-port" placeholder="RTSP port" value="554" size="6">
+  <div class="filters" style="margin-top:10px">
+    <input id="manual-ip" placeholder="Camera or recorder IP, e.g. 192.168.1.50" style="max-width:280px">
+    <input id="manual-port" placeholder="RTSP port" value="554" style="max-width:110px">
     <button id="manual-go">Look up</button>
   </div>
 </details>
 
 <template id="cam-card">
-  <div class="card camfind">
+  <div class="camfind">
     <div class="camhead"><strong class="title"></strong><span class="status"></span></div>
     <div class="muted small info"></div>
     <div class="filters camlogin">
-      <input class="user" placeholder="Camera username" autocomplete="off" size="14">
-      <input class="pass" type="password" placeholder="Camera password" autocomplete="new-password" size="14">
+      <input class="user" placeholder="{{ default_user and ('Username (default: ' ~ default_user ~ ')') or 'Camera username' }}" autocomplete="off" style="max-width:220px">
+      <input class="pass" type="password" placeholder="{{ 'Password (default saved)' if default_password_set else 'Camera password' }}" autocomplete="new-password" style="max-width:220px">
       <button class="find">Find video address</button>
     </div>
+    <details class="nvr" style="margin-top:10px">
+      <summary class="small" style="cursor:pointer;color:var(--accent)">It's a recorder (NVR/DVR)? Check all its channels</summary>
+      <div class="filters" style="margin-top:8px">
+        <label class="small muted">Channels to check
+          <select class="channels" style="width:auto">{% for n in (4, 8, 16, 32, 64) if n <= max_channels %}<option {{ 'selected' if n == 16 }}>{{ n }}</option>{% endfor %}</select></label>
+        <label class="small muted">Stream
+          <select class="stream" style="width:auto"><option value="sub" selected>Sub-stream (recommended)</option><option value="main">Main stream</option><option value="both">Both</option></select></label>
+        <button class="probe">Check channels</button>
+      </div>
+    </details>
     <div class="msg muted small" aria-live="polite"></div>
     <div class="streams"></div>
   </div>
@@ -48,6 +62,7 @@
   const hidePass = (url) => url.replace(/\/\/([^:@/]*):[^@/]*@/, "//$1:••••@");
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
                                    if (text !== undefined) e.textContent = text; return e; };
+  const login = (node) => ({user: $(".user", node).value.trim(), password: $(".pass", node).value});
 
   function card(cam) {
     const node = $("#cam-card").content.firstElementChild.cloneNode(true);
@@ -56,8 +71,9 @@
     const bits = [cam.ip];
     if (cam.hardware && cam.hardware !== cam.name) bits.push(cam.hardware);
     if (cam.rtsp_ports && cam.rtsp_ports.length) bits.push("RTSP port " + cam.rtsp_ports.join(", "));
-    $(".info", node).textContent = bits.join(" · ");
+    $(".info", node).textContent = bits.join(", ");
     $(".find", node).addEventListener("click", () => findStreams(node, cam));
+    $(".probe", node).addEventListener("click", () => probeChannels(node, cam));
     return node;
   }
 
@@ -65,29 +81,34 @@
     const msg = $(".msg", node), list = $(".streams", node);
     msg.textContent = "Asking the camera…"; list.replaceChildren();
     const r = await post("/api/discover/streams", {ip: cam.ip, xaddr: (cam.xaddrs || [])[0] || "",
-      rtsp_port: (cam.rtsp_ports || [])[0] || 554, user: $(".user", node).value, password: $(".pass", node).value});
+      rtsp_port: (cam.rtsp_ports || [])[0] || 554, ...login(node)});
     const data = await r.json().catch(() => ({error: "Unexpected answer from HomeWatch."}));
     if (!r.ok) { msg.textContent = data.error; return; }
-    msg.textContent = data.found.length ? `Found ${data.found.length} stream(s) using ${data.method}.`
+    msg.textContent = data.found.length ? `Found ${data.found.length} stream(s) using ${data.method}${data.used_default ? ", with your default login" : ""}.`
                                         : (data.error || "No video address found.");
     for (const s of data.found) list.append(streamRow(cam, s));
   }
 
+  function testButton(url, img, out) {
+    const test = el("button", "sm", "Test");
+    test.type = "button";
+    test.addEventListener("click", async () => {
+      out.textContent = "Getting a picture…";
+      const r = await post("/api/discover/preview", {url});
+      if (r.ok) { img.src = URL.createObjectURL(await r.blob()); img.hidden = false; out.textContent = ""; }
+      else out.textContent = (await r.json().catch(() => ({}))).error || "No picture.";
+    });
+    return test;
+  }
+
   function streamRow(cam, s) {
-    const row = el("div", "card streamrow");
+    const row = el("div", "streamrow");
     const label = s.profile ? `${s.profile}${s.width ? ` (${s.width}×${s.height})` : ""}` : s.maker;
     row.append(el("strong", "", label + " "), el("code", "small", hidePass(s.url)));
     const img = el("img", "full"); img.hidden = true; img.alt = "Test picture";
     const out = el("div", "muted small");
-    const test = el("button", "", "Test");
-    const name = el("input"); name.placeholder = "Name, e.g. Front Door"; name.value = cam.name || "";
-    const add = el("button", "", "Add camera");
-    test.addEventListener("click", async () => {
-      out.textContent = "Getting a picture…";
-      const r = await post("/api/discover/preview", {url: s.url});
-      if (r.ok) { img.src = URL.createObjectURL(await r.blob()); img.hidden = false; out.textContent = ""; }
-      else out.textContent = (await r.json().catch(() => ({}))).error || "No picture.";
-    });
+    const name = el("input"); name.placeholder = "Name, e.g. Front Door"; name.value = cam.name || ""; name.style.maxWidth = "260px";
+    const add = el("button", "sm primary", "Add camera");
     add.addEventListener("click", async () => {
       out.textContent = "Adding…";
       const r = await post("/cameras/add", {name: name.value, url: s.url});
@@ -95,12 +116,68 @@
       if (!r.ok) { out.textContent = d.error || "Couldn't add it."; return; }
       out.textContent = d.saved ? "Added and saved. It's live on the Live page now."
                                 : "Added for now, but it couldn't be saved to the settings file (details are in " +
-                                  "homewatch.log), so add it there too or it will be gone after a restart.";
+                                  "homewatch.log), so it will be gone after a restart.";
       add.disabled = true;
     });
-    const bar = el("div", "filters"); bar.append(test, name, add);
+    const bar = el("div", "filters"); bar.append(testButton(s.url, img, out), name, add);
     row.append(bar, out, img);
     return row;
+  }
+
+  // ---- recorders: check every channel, then add the ones you tick
+  async function probeChannels(node, cam) {
+    const msg = $(".msg", node), list = $(".streams", node);
+    const n = parseInt($(".channels", node).value, 10);
+    msg.textContent = `Checking ${n} channels… this takes up to a minute.`; list.replaceChildren();
+    const btn = $(".probe", node); btn.disabled = true;
+    try {
+      const r = await post("/api/discover/channels", {ip: cam.ip, rtsp_port: (cam.rtsp_ports || [])[0] || 554,
+        channels: n, stream: $(".stream", node).value, ...login(node)});
+      const data = await r.json().catch(() => ({error: "Unexpected answer from HomeWatch."}));
+      if (!r.ok || !data.found.length) { msg.textContent = data.error || "No channels found."; return; }
+      const chans = new Set(data.found.map((c) => c.channel));
+      msg.textContent = `${data.maker}: ${chans.size} of ${data.channels} channels have video. Tick the ones to add.`;
+      list.append(channelTable(cam, data.found));
+    } finally { btn.disabled = false; }
+  }
+
+  function channelTable(cam, found) {
+    const wrap = el("div", "streamrow");
+    const base = cam.name || cam.hardware || "Recorder";
+    const rows = [];
+    const table = el("table", "cam-table");
+    for (const c of found) {
+      const tr = el("tr");
+      const pick = el("input"); pick.type = "checkbox"; pick.checked = true; pick.setAttribute("aria-label", `Add channel ${c.channel}`);
+      const name = el("input"); name.value = `${base} ch${c.channel}${c.stream === "main" && found.some((x) => x.channel === c.channel && x.stream === "sub") ? " HD" : ""}`;
+      const img = el("img"); img.hidden = true; img.alt = ""; img.style.cssText = "width:160px;border-radius:6px;display:block;margin-top:6px";
+      const out = el("div", "muted small");
+      const td = (...kids) => { const d = el("td"); d.append(...kids); return d; };
+      tr.append(td(pick), td(el("strong", "", `Channel ${c.channel}`), el("div", "small muted", c.stream === "main" ? "Main stream" : "Sub-stream")),
+                td(name, out, img), td(testButton(c.url, img, out)));
+      table.append(tr);
+      rows.push({c, pick, name, out});
+    }
+    const bar = el("div", "filters");
+    const all = el("button", "sm ghost", "Untick all"); all.type = "button";
+    all.addEventListener("click", () => { const on = rows.some((r) => r.pick.checked); rows.forEach((r) => r.pick.checked = !on); all.textContent = on ? "Tick all" : "Untick all"; });
+    const add = el("button", "sm primary", "Add ticked channels");
+    const status = el("span", "small muted");
+    add.addEventListener("click", async () => {
+      const chosen = rows.filter((r) => r.pick.checked);
+      if (!chosen.length) { status.textContent = "Tick at least one channel."; return; }
+      add.disabled = true; status.textContent = `Adding ${chosen.length}…`;
+      const r = await post("/cameras/add-many", {cameras: chosen.map((x) => ({name: x.name.value, url: x.c.url}))});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { status.textContent = d.error || "Couldn't add them."; add.disabled = false; return; }
+      d.results.forEach((res, i) => { chosen[i].out.textContent = res.ok ? "Added" : res.error; if (res.ok) chosen[i].pick.disabled = true; });
+      const ok = d.results.filter((x) => x.ok).length;
+      status.textContent = `Added ${ok} of ${chosen.length}.` + (ok && !d.saved ? " They couldn't be saved to the settings file, so they'll be gone after a restart." : ok ? " They're on the Live page now." : "");
+      add.disabled = ok === chosen.length;
+    });
+    bar.append(all, add, status);
+    wrap.append(table, bar);
+    return wrap;
   }
 
   $("#scan").addEventListener("click", async () => {

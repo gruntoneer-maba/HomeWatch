@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import cv2
 import numpy as np
@@ -241,8 +241,13 @@ def create_app(hw: HomeWatch) -> Flask:
     @app.get("/faces")
     @login_required
     def faces():
-        return render_template("faces.html", people=hw.facedb.people(), unknown=hw.store.unknown_faces(limit=48),
-                               page_title="Faces")
+        page = max(1, request.args.get("page", 1, type=int))
+        per = 120
+        faces = hw.store.face_gallery(limit=per, offset=(page - 1) * per)
+        groups = _group_faces(faces, data / "unknown_faces", hw.facedb)
+        total = hw.store.count_unknown_faces()
+        return render_template("faces.html", people=hw.facedb.people(), groups=groups, total=total,
+                               page=page, more=total > page * per, page_title="Faces")
 
     @app.post("/faces/upload")
     @login_required
@@ -271,20 +276,39 @@ def create_app(hw: HomeWatch) -> Flask:
             return redirect(url_for("event_detail", eid=int(rec["event_id"])))
         return redirect(url_for("faces"))
 
+    def _unknown_files(rec) -> tuple[Path, Path]:
+        img = data / "unknown_faces" / Path(rec["image"]).name
+        return img, img.with_suffix(".npy")
+
+    def _forget_unknown(rec):
+        hw.store.delete_unknown_face(rec["id"])
+        for f in _unknown_files(rec):
+            f.unlink(missing_ok=True)
+
+    def _enrol(rec, name: str) -> bool:
+        """Make an unknown face a known person's photo, and put the name on its event."""
+        img_path, emb_path = _unknown_files(rec)
+        crop = cv2.imread(str(img_path))
+        if crop is None or not emb_path.exists():
+            return False
+        hw.facedb.add(name, Face((0, 0, crop.shape[1], crop.shape[0]), 1.0, np.load(emb_path), crop))
+        hw.store.name_event_face(rec["event_id"], name)
+        _forget_unknown(rec)
+        return True
+
+    def _clean_name(raw: str) -> str:
+        return " ".join((raw or "").split())[:60]
+
     @app.post("/faces/unknown/<int:fid>/enrol")
     @login_required
     def enrol_unknown(fid):
         rec = hw.store.get_unknown_face(fid) or abort(404)
-        name = request.form.get("name", "").strip()
+        name = _clean_name(request.form.get("name", ""))
         if not name:
             flash("Name is required")
             return _face_back(rec)
-        img_path = data / "unknown_faces" / rec["image"]
-        emb_path = img_path.with_suffix(".npy")
-        crop = cv2.imread(str(img_path))
-        if crop is None or not emb_path.exists():
+        if not _enrol(rec, name):
             abort(404)
-        hw.facedb.add(name, Face((0, 0, crop.shape[1], crop.shape[0]), 1.0, np.load(emb_path), crop))
         flash(f"Saved as {name} - they'll be recognised from now on")
         return _face_back(rec)
 
@@ -292,8 +316,34 @@ def create_app(hw: HomeWatch) -> Flask:
     @login_required
     def dismiss_unknown(fid):
         rec = hw.store.get_unknown_face(fid)
-        hw.store.delete_unknown_face(fid)
+        if rec:
+            _forget_unknown(rec)
         return _face_back(rec)
+
+    def _picked():
+        ids = [int(i) for i in request.form.getlist("ids") if i.isdigit()][:500]
+        return [r for r in (hw.store.get_unknown_face(i) for i in ids) if r]
+
+    @app.post("/faces/gallery/assign")
+    @login_required
+    def gallery_assign():
+        name = _clean_name(request.form.get("name", ""))
+        recs = _picked()
+        if not name or not recs:
+            flash("Choose some faces and type a name", "error")
+            return redirect(url_for("faces"))
+        added = sum(1 for r in recs if _enrol(r, name))
+        flash(f"Added {added} photo{'s' if added != 1 else ''} to {name}. They'll be recognised from now on")
+        return redirect(url_for("faces"))
+
+    @app.post("/faces/gallery/dismiss")
+    @login_required
+    def gallery_dismiss():
+        recs = _picked()
+        for r in recs:
+            _forget_unknown(r)
+        flash(f"Removed {len(recs)} face{'s' if len(recs) != 1 else ''} from the gallery")
+        return redirect(url_for("faces"))
 
     @app.post("/faces/sample/<int:fid>/delete")
     @login_required
@@ -384,6 +434,28 @@ def create_app(hw: HomeWatch) -> Flask:
     def _bad(msg: str, code: int = 400):
         return jsonify(error=msg), code
 
+    def _login(user: str, password: str) -> tuple[str, str]:
+        """Empty login boxes mean "use the default camera login from Settings". The saved password
+        stays on the server: addresses sent back to the page carry only the username."""
+        d = hw.cfg.discovery
+        if not user and not password and d.username:
+            return d.username, ""
+        return user, password
+
+    def _with_default_password(url: str, user: str, password: str) -> str:
+        """Password to use when talking to the camera (the default one if the boxes were empty)."""
+        return password or (hw.cfg.discovery.password if user == hw.cfg.discovery.username else "")
+
+    def _fill_default_password(url: str) -> str:
+        """rtsp://admin@ip/... from the page + the saved default password -> the address to use."""
+        from .web_settings import join_url
+
+        p = urlsplit(url)
+        d = hw.cfg.discovery
+        if p.password or not d.password or not p.username or unquote(p.username) != d.username:
+            return url
+        return join_url(url.replace(f"{p.username}:@", f"{p.username}@", 1), d.password)
+
     def _rtsp_url_problem(url: str) -> str:
         if not url.lower().startswith("rtsp://"):
             return "The address must start with rtsp://"
@@ -394,7 +466,10 @@ def create_app(hw: HomeWatch) -> Flask:
     def find_cameras():
         subnets = discovery.local_subnets()
         return render_template("find.html", subnet=subnets[0] if subnets else "192.168.1.0/24",
-                               config_file=hw.cfg.source, page_title="Add camera")
+                               config_file=hw.cfg.source, page_title="Add camera",
+                               default_user=hw.cfg.discovery.username,
+                               default_password_set=bool(hw.cfg.discovery.password),
+                               max_channels=discovery.MAX_CHANNELS)
 
     @app.post("/api/discover")
     @login_required
@@ -423,7 +498,9 @@ def create_app(hw: HomeWatch) -> Flask:
     @login_required
     def api_discover_streams():
         b = _json()
-        ip, user, password = str(b.get("ip", "")), str(b.get("user", "")), str(b.get("password", ""))
+        ip = str(b.get("ip", ""))
+        user, typed = _login(str(b.get("user", "")).strip(), str(b.get("password", "")))
+        password = _with_default_password("", user, typed)
         xaddr = str(b.get("xaddr", ""))
         problem = discovery.host_problem(ip)
         if problem:
@@ -442,6 +519,45 @@ def create_app(hw: HomeWatch) -> Flask:
             result = {**discovery.find_rtsp_paths(ip, port, user, password), "method": "RTSP paths"}
             if onvif_error and not result["found"]:
                 result["error"] = f"{onvif_error} {result['error']}".strip()
+        if not typed:  # used the saved default password: don't send it to the page
+            for s_ in result["found"]:
+                s_["url"] = discovery.with_credentials(_strip_login(s_["url"]), user, "")
+        result["used_default"] = not typed and user == hw.cfg.discovery.username and bool(user)
+        return jsonify(result)
+
+    probing = threading.Semaphore(2)  # recorders don't like many probes at once
+
+    @app.post("/api/discover/channels")
+    @login_required
+    def api_discover_channels():
+        b = _json()
+        ip = str(b.get("ip", ""))
+        problem = discovery.host_problem(ip)
+        if problem:
+            return _bad(problem)
+        try:
+            port = int(b.get("rtsp_port") or 554)
+            channels = int(b.get("channels") or 16)
+        except (TypeError, ValueError):
+            return _bad("Port and number of channels must be numbers.")
+        if not 1 <= port <= 65535:
+            return _bad("The RTSP port must be a number from 1 to 65535.")
+        if not 1 <= channels <= discovery.MAX_CHANNELS:
+            return _bad(f"Choose 1 to {discovery.MAX_CHANNELS} channels.")
+        stream = str(b.get("stream", "sub"))
+        if stream not in ("sub", "main", "both"):
+            return _bad("Choose sub, main or both.")
+        user, typed = _login(str(b.get("user", "")).strip(), str(b.get("password", "")))
+        password = _with_default_password("", user, typed)
+        if not probing.acquire(blocking=False):
+            return _bad("Another recorder is being checked - wait for it to finish.", 409)
+        try:
+            result = discovery.find_nvr_channels(ip, port, user, password, channels=channels, stream=stream)
+        finally:
+            probing.release()
+        if not typed:
+            for ch in result["found"]:
+                ch["url"] = discovery.with_credentials(_strip_login(ch["url"]), user, "")
         return jsonify(result)
 
     @app.post("/api/discover/preview")
@@ -452,7 +568,7 @@ def create_app(hw: HomeWatch) -> Flask:
         if problem:
             return _bad(problem)
         try:
-            jpg = discovery.grab_frame_jpeg(url)
+            jpg = discovery.grab_frame_jpeg(_fill_default_password(url))
         except Exception:  # noqa: BLE001 - details go to the log, not the browser
             app.logger.warning("Test picture failed", exc_info=True)
             jpg = None
@@ -464,27 +580,53 @@ def create_app(hw: HomeWatch) -> Flask:
     @login_required
     def add_camera():
         b = _json()
-        name, url = str(b.get("name", "")).strip(), str(b.get("url", "")).strip()
-        if not name or len(name) > 60:
-            return _bad("Give the camera a name (up to 60 characters).")
-        problem = _rtsp_url_problem(url)
-        if problem:
-            return _bad(problem)
-        cam = CameraConfig(name=name, url=url, objects=list(DEFAULT_OBJECTS),
-                           face_recognition=bool(b.get("face_recognition", True)))
-        if any(c.slug == cam.slug for c in hw.cfg.cameras):
-            return _bad(f"There's already a camera called {name!r}.")
-        try:
-            hw.add_camera(cam)
-        except ValueError:
-            return _bad(f"There's already a camera called {name!r}.")
+        err = _start_camera(str(b.get("name", "")).strip(), str(b.get("url", "")).strip(),
+                            bool(b.get("face_recognition", True)))
+        if err:
+            return _bad(err)
         saved = False
         try:
             # same writer as the Settings pages: keeps ${ENV} secrets and a .bak of a hand-written file
             saved = hw.save()
         except Exception:  # noqa: BLE001 - it's running; the page says it won't survive a restart
             app.logger.warning("Couldn't save the new camera to %s", hw.cfg.source, exc_info=True)
-        return jsonify(ok=True, slug=cam.slug, saved=saved)
+        return jsonify(ok=True, slug=CameraConfig(name=str(b.get("name", "")).strip(), url="").slug, saved=saved)
+
+    def _start_camera(name: str, url: str, faces: bool = True) -> str:
+        """Add and start one camera; returns why not ('' when it worked)."""
+        if not name or len(name) > 60:
+            return "Give the camera a name (up to 60 characters)."
+        problem = _rtsp_url_problem(url)
+        if problem:
+            return problem
+        cam = CameraConfig(name=name, url=_fill_default_password(url), objects=list(DEFAULT_OBJECTS),
+                           face_recognition=faces)
+        try:
+            hw.add_camera(cam)
+        except ValueError:
+            return f"There's already a camera called {name!r}."
+        return ""
+
+    @app.post("/cameras/add-many")
+    @login_required
+    def add_many_cameras():
+        """Add several recorder channels at once, saving the settings once at the end."""
+        items = _json().get("cameras")
+        if not isinstance(items, list) or not 1 <= len(items) <= discovery.MAX_CHANNELS * 2:
+            return _bad("Choose the channels to add.")
+        results = []
+        for it in items:
+            it = it if isinstance(it, dict) else {}
+            name = str(it.get("name", "")).strip()
+            err = _start_camera(name, str(it.get("url", "")).strip(), bool(it.get("face_recognition", True)))
+            results.append({"name": name, "ok": not err, "error": err})
+        saved = False
+        if any(r["ok"] for r in results):
+            try:
+                saved = hw.save()
+            except Exception:  # noqa: BLE001
+                app.logger.warning("Couldn't save the new cameras to %s", hw.cfg.source, exc_info=True)
+        return jsonify(results=results, saved=saved)
 
     # ----------------------------------------------------------------- JSON API
     @app.get("/api/status")
@@ -527,3 +669,45 @@ def _status(hw: HomeWatch) -> dict:
         out[s] = {"status": w.status, "recording": w.event is not None, "fps": round(getattr(w, "fps", 0.0), 1),
                   "last_frame_age": round(now - w.last_frame_at, 1) if getattr(w, "last_frame_at", 0) else None}
     return out
+
+
+def _strip_login(url: str) -> str:
+    """rtsp://user:pass@host/x -> rtsp://host/x"""
+    p = urlsplit(url)
+    host = p.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = host + (f":{p.port}" if p.port else "")
+    return urlunsplit((p.scheme, netloc, p.path, p.query, p.fragment))
+
+
+def _group_faces(faces: list[dict], folder: Path, facedb, same: float = 0.45) -> list[dict]:
+    """Put look-alike unknown faces together (each joins the first group whose first face it
+    matches), biggest groups first, each with a suggested known person if one is close."""
+    groups: list[dict] = []
+    for f in faces:
+        try:
+            emb = np.load(folder / Path(f["image"]).with_suffix(".npy").name)
+        except (OSError, ValueError):
+            emb = None
+        f = {**f, "camera": f.get("camera") or "", "started": f.get("started") or f.get("created")}
+        home = None
+        if emb is not None:
+            for g in groups:
+                if g["emb"] is not None and float(g["emb"] @ emb) >= same:
+                    home = g
+                    break
+        if home is None:
+            groups.append({"emb": emb, "faces": [f]})
+        else:
+            home["faces"].append(f)
+    for g in groups:
+        g["suggest"] = None
+        if g["emb"] is not None and getattr(facedb, "_names", None):
+            sims = facedb._matrix @ g["emb"]
+            best = int(np.argmax(sims))
+            if float(sims[best]) >= 0.3:
+                g["suggest"] = facedb._names[best]
+        g.pop("emb")
+    groups.sort(key=lambda g: -len(g["faces"]))
+    return groups

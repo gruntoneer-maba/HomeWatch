@@ -73,6 +73,13 @@ class WebhookConfig:
 
 
 @dataclass
+class DiscoveryConfig:
+    """Login tried on cameras and NVRs when the Add camera page's login boxes are left empty."""
+    username: str = ""
+    password: str = ""
+
+
+@dataclass
 class WebConfig:
     # Loopback is the safe default; set host: 0.0.0.0 explicitly to expose on the LAN.
     host: str = "127.0.0.1"
@@ -109,6 +116,7 @@ class Config:
     events: EventConfig = field(default_factory=EventConfig)
     mqtt: MqttConfig = field(default_factory=MqttConfig)
     webhook: WebhookConfig = field(default_factory=WebhookConfig)
+    discovery: DiscoveryConfig = field(default_factory=DiscoveryConfig)
     web: WebConfig = field(default_factory=WebConfig)
     ui: UiConfig = field(default_factory=UiConfig)
     recordings_dir: str = ""  # where clips go; empty = <data_dir>/clips (e.g. set to a big D: drive)
@@ -161,6 +169,7 @@ def load_config(path: str | os.PathLike) -> Config:
         events=_build(EventConfig, raw.pop("events", None)),
         mqtt=_build(MqttConfig, raw.pop("mqtt", None)),
         webhook=_build(WebhookConfig, raw.pop("webhook", None)),
+        discovery=_build(DiscoveryConfig, raw.pop("discovery", None)),
         web=_build(WebConfig, raw.pop("web", None)),
         ui=_build(UiConfig, raw.pop("ui", None)),
         recordings_dir=str(raw.pop("recordings_dir", "") or ""),
