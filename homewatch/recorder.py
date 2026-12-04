@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
 from collections import deque
@@ -45,6 +46,14 @@ class MotionDetector:
         return self(frame) >= self.threshold
 
 
+def _no_window() -> dict:
+    """On Windows, start ffmpeg without a console window. The HomeWatch app has no console,
+    so otherwise Windows opens a CMD window for every clip being recorded."""
+    if os.name != "nt":
+        return {}
+    return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
+
+
 class ClipWriter:
     """Writes frames to an MP4. Uses ffmpeg/libx264 when available, else OpenCV mp4v."""
 
@@ -59,7 +68,7 @@ class ClipWriter:
                    "-s", f"{w}x{h}", "-r", f"{fps:g}", "-i", "-",
                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)]
-            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **_no_window())
         else:
             log.warning("ffmpeg not found - clips use mp4v and may not play in browsers")
             self.writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)

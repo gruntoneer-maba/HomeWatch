@@ -115,3 +115,23 @@ def test_stale_stop_request_is_ignored_on_start(tmp_path):
 def test_app_root_uses_localappdata(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert desktop.app_root() == tmp_path / "HomeWatch"
+
+
+def test_password_dialog_offers_to_copy(tmp_path, monkeypatch):
+    asked, copied, shown = [], [], []
+    monkeypatch.setattr(desktop, "_ask", lambda title, text: asked.append(text) or True)
+    monkeypatch.setattr(desktop, "copy_to_clipboard", lambda text: copied.append(text) or True)
+    monkeypatch.setattr(desktop, "_dialog", lambda title, text: shown.append(text) or True)
+    desktop.show_password("s3cret-value-xyz", tmp_path / "config.yaml", first_start=False)
+    assert "Copy the password now" in asked[0] and "s3cret-value-xyz" in asked[0]
+    assert copied == ["s3cret-value-xyz"] and "Password copied" in shown[0]
+    monkeypatch.setattr(desktop, "_ask", lambda title, text: False)
+    copied.clear()
+    desktop.show_password("other-value", tmp_path / "config.yaml", first_start=False)
+    assert copied == []
+
+
+def test_clipboard_is_windows_only():
+    import os
+    if os.name != "nt":
+        assert desktop.copy_to_clipboard("x") is False

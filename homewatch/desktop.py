@@ -238,6 +238,72 @@ def _dialog(title: str, text: str) -> bool:
         return False
 
 
+def copy_to_clipboard(text: str) -> bool:
+    """Put text on the Windows clipboard, marked so it stays out of clipboard history (Win+V)
+    and isn't synced to other devices. Windows only; returns False if it couldn't."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        import time
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32.OpenClipboard.argtypes = [wintypes.HWND]
+        user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        user32.SetClipboardData.restype = wintypes.HANDLE
+        user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+        user32.RegisterClipboardFormatW.restype = wintypes.UINT
+        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalLock.restype = wintypes.LPVOID
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+
+        def put(fmt: int, data: bytes) -> bool:
+            handle = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+            if not handle:
+                return False
+            ptr = kernel32.GlobalLock(handle)
+            ctypes.memmove(ptr, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            return bool(user32.SetClipboardData(fmt, handle))  # the clipboard owns it now
+
+        for _ in range(10):  # another program may have the clipboard open for a moment
+            if user32.OpenClipboard(None):
+                break
+            time.sleep(0.05)
+        else:
+            return False
+        try:
+            user32.EmptyClipboard()
+            ok = put(13, (text + "\0").encode("utf-16-le"))  # CF_UNICODETEXT
+            zero = (0).to_bytes(4, "little")
+            for name, data in (("ExcludeClipboardContentFromMonitorProcessing", zero),
+                               ("CanIncludeInClipboardHistory", zero), ("CanUploadToCloudClipboard", zero)):
+                fmt = user32.RegisterClipboardFormatW(name)
+                if fmt:
+                    put(fmt, data)
+            return ok
+        finally:
+            user32.CloseClipboard()
+    except Exception:  # pragma: no cover - only on unusual Windows setups
+        return False
+
+
+def _ask(title: str, text: str) -> bool | None:
+    """Yes/No dialog. True = Yes, False = No, None = no dialog available (not Windows)."""
+    if os.name != "nt" or os.environ.get("HOMEWATCH_NO_DIALOG"):
+        return None
+    try:
+        import ctypes
+
+        return ctypes.windll.user32.MessageBoxW(None, text, title, 0x40 | 0x04) == 6  # MB_YESNO -> IDYES
+    except Exception:  # pragma: no cover
+        return None
+
+
 def show_message(title: str, text: str) -> None:
     """Windows dialog box; printed elsewhere (or when no dialog is wanted)."""
     if not _dialog(title, text):
@@ -254,9 +320,18 @@ def show_password(password: str, cfg_path: Path, first_start: bool) -> None:
     if first_start:
         text += ("\n\nAdd your cameras on the web page: Add camera finds them on your network, "
                  "and Settings changes everything else.")
-    if not _dialog(APP_NAME, text):
+    text += "\n\nCopy the password now, so you can paste it into the sign-in page?"
+    answer = _ask(APP_NAME, text)
+    if answer is None:
         print(f"{head} The new password can only be shown in the Windows dialog. "
               f"Run with --reset-password on Windows, or set web.password in {cfg_path}.")
+    elif answer:
+        if copy_to_clipboard(password):
+            _dialog(APP_NAME, "Password copied. Paste it into the sign-in page with Ctrl+V.\n\n"
+                              "It isn't kept in Windows clipboard history. Copy something else afterwards "
+                              "if other people use this PC.")
+        else:
+            _dialog(APP_NAME, f"Couldn't copy it. Type it in instead:\n\n    {password}")
 
 
 def open_file(path: Path) -> None:
