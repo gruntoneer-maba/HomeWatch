@@ -113,6 +113,23 @@ class EventStore:
         with self._conn() as c:
             return [dict(r) for r in c.execute(q, args)]
 
+    def face_gallery(self, limit: int = 120, offset: int = 0) -> list[dict]:
+        """Unknown faces, newest first, with the camera and time of the event they came from."""
+        with self._conn() as c:
+            return [dict(r) for r in c.execute(
+                "SELECT u.id, u.event_id, u.image, u.created, e.camera, e.started FROM unknown_faces u "
+                "LEFT JOIN events e ON e.id = u.event_id ORDER BY u.id DESC LIMIT ? OFFSET ?", (limit, offset))]
+
+    def name_event_face(self, event_id: int, name: str):
+        """A face from this event got a name: list the person on the event, one fewer unknown."""
+        with self._lock, self._conn() as c:
+            row = c.execute("SELECT people, unknown_faces FROM events WHERE id=?", (event_id,)).fetchone()
+            if not row:
+                return
+            people = sorted(set(json.loads(row["people"] or "[]")) | {name})
+            c.execute("UPDATE events SET people=?, unknown_faces=? WHERE id=?",
+                      (json.dumps(people), max(0, (row["unknown_faces"] or 0) - 1), event_id))
+
     def count_unknown_faces(self) -> int:
         with self._conn() as c:
             return c.execute("SELECT COUNT(*) FROM unknown_faces").fetchone()[0]

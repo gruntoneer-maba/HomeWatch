@@ -395,4 +395,102 @@ def test_add_camera_saves_and_starts(client, tmp_path):
 def test_find_page_renders(client):
     login(client)
     r = client.get("/cameras/find")
-    assert r.status_code == 200 and "Find cameras on your network" in r.text
+    assert r.status_code == 200 and "Find cameras and recorders on your network" in r.text
+
+
+# --------------------------------------------------------------------------- recorders (NVR / DVR)
+
+def _dahua_paths(channels, streams=(0, 1)):
+    return {f"/cam/realmonitor?channel={c}&subtype={s}" for c in channels for s in streams}
+
+
+def test_nvr_channels_found_with_gaps(rtsp_cam):
+    srv = rtsp_cam(paths=_dahua_paths([1, 2, 5, 9]))
+    port = srv.server_address[1]
+    res = discovery.find_nvr_channels("127.0.0.1", port, "admin", "s3cret pw", channels=12, stream="sub")
+    assert res["maker"].startswith("Dahua") and res["error"] == ""
+    assert [c["channel"] for c in res["found"]] == [1, 2, 5, 9]                 # gaps don't stop the search
+    assert all(c["stream"] == "sub" and "subtype=1" in c["path"] for c in res["found"])
+    assert res["found"][2]["url"] == f"rtsp://admin:s3cret%20pw@127.0.0.1:{port}/cam/realmonitor?channel=5&subtype=1"
+    both = discovery.find_nvr_channels("127.0.0.1", port, "admin", "s3cret pw", channels=2, stream="both")
+    assert [(c["channel"], c["stream"]) for c in both["found"]] == [(1, "main"), (1, "sub"), (2, "main"), (2, "sub")]
+
+
+def test_nvr_channels_other_makers(rtsp_cam):
+    srv = rtsp_cam(paths={f"/Streaming/Channels/{c}02" for c in (1, 3)} | {"/Streaming/Channels/101"})
+    res = discovery.find_nvr_channels("127.0.0.1", srv.server_address[1], "admin", "s3cret pw", channels=4)
+    assert res["maker"].startswith("Hikvision") and [c["channel"] for c in res["found"]] == [1, 3]
+    srv2 = rtsp_cam(paths={"/h264Preview_01_sub", "/h264Preview_12_sub"})
+    res = discovery.find_nvr_channels("127.0.0.1", srv2.server_address[1], "admin", "s3cret pw", channels=16)
+    assert res["maker"] == "Reolink" and [c["path"] for c in res["found"]] == ["/h264Preview_01_sub", "/h264Preview_12_sub"]
+
+
+def test_nvr_wrong_login_and_unknown_device(rtsp_cam):
+    srv = rtsp_cam(paths=_dahua_paths([1]))
+    res = discovery.find_nvr_channels("127.0.0.1", srv.server_address[1], "admin", "wrong", channels=8)
+    assert res["found"] == [] and "rejected" in res["error"]
+    assert len(srv.requests) <= 3                                               # stops at once, no flood
+    srv2 = rtsp_cam(paths={"/something/else"})
+    assert "known recorder" in discovery.find_nvr_channels("127.0.0.1", srv2.server_address[1], "a", "b")["error"]
+    with pytest.raises(discovery.NotAllowed):
+        discovery.find_nvr_channels("8.8.8.8", 554, "a", "b")
+
+
+def _default_login(client, user="admin", password="s3cret pw"):
+    client.hw.cfg.discovery.username, client.hw.cfg.discovery.password = user, password
+
+
+def test_default_login_used_and_kept_on_the_server(client, rtsp_cam, monkeypatch):
+    login(client)
+    _default_login(client)
+    srv = rtsp_cam(paths=_dahua_paths([1, 2]))
+    port = srv.server_address[1]
+    monkeypatch.setattr(discovery, "host_problem", lambda ip: "")
+    r = _post(client, "/api/discover/channels", {"ip": "127.0.0.1", "rtsp_port": port, "channels": 4, "stream": "sub"})
+    assert r.status_code == 200, r.json
+    urls = [c["url"] for c in r.json["found"]]
+    assert urls == [f"rtsp://admin@127.0.0.1:{port}/cam/realmonitor?channel={c}&subtype=1" for c in (1, 2)]
+    assert "s3cret" not in r.get_data(as_text=True)                             # never sent to the page
+    # typed login wins and comes back as typed
+    r = _post(client, "/api/discover/channels", {"ip": "127.0.0.1", "rtsp_port": port, "channels": 1,
+                                                 "user": "admin", "password": "s3cret pw"})
+    assert r.json["found"][0]["url"].startswith("rtsp://admin:s3cret%20pw@")
+    # adding with the password-less address: the server fills in the saved password
+    monkeypatch.setattr(discovery, "host_problem", lambda ip: "" if ip == "127.0.0.1" else "no")
+    client.hw.source_factory = lambda url: IdleSource()
+    r = _post(client, "/cameras/add-many", {"cameras": [{"name": "NVR ch1", "url": urls[0]},
+                                                         {"name": "NVR ch2", "url": urls[1]},
+                                                         {"name": "Front Door", "url": urls[1]}]})
+    assert [x["ok"] for x in r.json["results"]] == [True, True, False]
+    assert "already a camera" in r.json["results"][2]["error"]
+    added = {c.name: c.url for c in client.hw.cfg.cameras}
+    assert added["NVR ch1"] == f"rtsp://admin:s3cret%20pw@127.0.0.1:{port}/cam/realmonitor?channel=1&subtype=1"
+    for w in client.hw.workers.values():
+        w.stop()
+
+
+def test_default_login_for_streams_api(client, monkeypatch):
+    login(client)
+    _default_login(client, "viewer", "def-pass")
+    seen = {}
+
+    def fake_paths(ip, port, u, p):
+        seen.update(u=u, p=p)
+        return {"found": [{"maker": "Hikvision", "path": "/x", "url": f"rtsp://{u}:{p}@{ip}:{port}/x"}], "tried": 1, "error": ""}
+
+    monkeypatch.setattr(discovery, "find_rtsp_paths", fake_paths)
+    r = _post(client, "/api/discover/streams", {"ip": "192.168.1.50", "rtsp_port": 554})
+    assert seen == {"u": "viewer", "p": "def-pass"} and r.json["used_default"]
+    assert r.json["found"][0]["url"] == "rtsp://viewer@192.168.1.50:554/x"
+    assert "def-pass" not in r.get_data(as_text=True)
+    html = client.get("/cameras/find").text
+    assert "default camera login (viewer)" in html and "def-pass" not in html
+
+
+def test_nvr_api_limits(client):
+    login(client)
+    assert _post(client, "/api/discover/channels", {"ip": "8.8.8.8"}).status_code == 400
+    assert _post(client, "/api/discover/channels", {"ip": "192.168.1.5", "channels": 500}).status_code == 400
+    assert _post(client, "/api/discover/channels", {"ip": "192.168.1.5", "stream": "x"}).status_code == 400
+    assert _post(client, "/cameras/add-many", {"cameras": []}).status_code == 400
+    assert _post(client, "/cameras/add-many", {"cameras": [{"name": "X", "url": "rtsp://8.8.8.8/x"}]}).json["results"][0]["ok"] is False

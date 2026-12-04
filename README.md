@@ -10,6 +10,8 @@ Self-hosted CCTV for IP cameras with **object detection**, **face recognition**,
 - **Timeline**: one row per camera across the day, with events coloured by what was seen (people, vehicles, animals, unknown faces). Zoom from 24 hours to 1 hour, drag along the day, hover to preview, click to play, and step through events with the arrow keys
 - **Events**: grouped by day and filtered by camera, object, person, date, unknown faces or starred. Events have previous/next buttons and a download button, and you can delete many at once. **Starred events are never deleted automatically.**
 - **Settings for everything**, with no file editing: cameras (with a connection test and a **detection zone you draw on the camera's picture**), detection and face-matching strictness, recording length, how long recordings are kept and a **space limit**, **data and recordings folders** (recordings can go on a bigger drive, with your existing files moved for you), Home Assistant and webhooks, username and password, and access from your phone
+- **Face gallery**: every face the cameras don't recognise is collected automatically, with look-alike faces grouped and a hint when one resembles someone you know. Tick the ones of a person and add them to known people in one go, and their past events get the name too
+- **Add camera for recorders (NVR/DVR)**: check all of a recorder's channels (up to 64, sub-stream, main stream or both) on Dahua/Amcrest/Lorex, Hikvision/Annke, Reolink and Uniview, then add the ticked channels at once. A **default camera login** (Settings > Cameras) is used whenever the login boxes are left empty, and its password never leaves the computer
 - **System page**: health of each camera, processor and memory use, a recent log, a password-free settings backup, and a **Restart** button
 - Pop-up alerts on any page when something is seen, dark and light themes, and a layout that works on a phone
 
@@ -32,6 +34,7 @@ All models come from the [OpenCV model zoo](https://github.com/opencv/opencv_zoo
 Download **HomeWatch-Setup-x.y.z.exe** from the [latest release](https://github.com/gruntoneer-maba/HomeWatch/releases/latest) and run it. It installs for your user only, so no administrator rights are needed, and it includes everything: Python, the detection models and ffmpeg.
 
 - On first start HomeWatch shows your sign-in password once and opens `http://127.0.0.1:8080`. Only a hashed copy is stored. If you lose it, use **Reset HomeWatch password** in the Start menu.
+- Uninstalling asks whether to keep your settings, and lists your data and recordings folders with their sizes before asking whether to delete them. A silent uninstall removes the settings and keeps the recordings.
 - Add cameras with **Add camera** in the web page, which finds them on your network. Everything else is under **Settings**, and changes apply straight away. Folder, port and graphics-card changes take effect after **Settings > System > Restart HomeWatch**.
 - It runs in the background, and the installer can start it when you sign in to Windows. Settings, recordings and the log live in `%LOCALAPPDATA%\HomeWatch`. Uninstalling keeps them.
 - By default only the PC itself can open HomeWatch. To use it from your phone on the same Wi-Fi, choose **Settings > Sign-in & access > Phones and computers on my home network**, then restart HomeWatch.

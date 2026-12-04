@@ -168,7 +168,22 @@ def register_settings(app, hw, h):
             w = hw.workers.get(c.slug)
             rows.append({"cam": c, "status": w.status if w else "disabled", "fps": round(getattr(w, "fps", 0), 1) if w else 0,
                          "host": urlsplit(c.url).hostname or c.url})
-        return page("cameras", rows=rows)
+        return page("cameras", rows=rows, d=cfg.discovery)
+
+    @app.post("/settings/cameras/default-login")
+    @login_required
+    def settings_default_login():
+        f = request.form
+        user = f.get("username", "").strip()[:64]
+        pw = f.get("password", "")
+        if f.get("clear") == "1" or not user:
+            cfg.discovery = replace(cfg.discovery, username="", password="")
+            persist("Default camera login removed")
+        else:
+            keep = cfg.discovery.password if user == cfg.discovery.username else ""
+            cfg.discovery = replace(cfg.discovery, username=user, password=pw or keep)
+            persist("Default camera login saved. Add camera uses it when the login boxes are left empty")
+        return redirect(url_for("settings_cameras"))
 
     @app.get("/settings/cameras/new")
     @app.get("/settings/cameras/<slug>")
@@ -483,6 +498,7 @@ def register_settings(app, hw, h):
         """Settings backup with passwords removed."""
         d = config_dict(cfg)
         d["web"].update(password="", password_hash="", secret_key="")
+        d["discovery"]["password"] = ""
         if d["mqtt"].get("password"):
             d["mqtt"]["password"] = ""
         for c in d["cameras"]:
