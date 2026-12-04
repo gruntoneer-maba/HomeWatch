@@ -1,4 +1,4 @@
-opencv-python-headless>=4.9
+opencv-python-headless>=5.1.0.95
 numpy>=1.26
 flask>=3.0
 waitress>=3.0
