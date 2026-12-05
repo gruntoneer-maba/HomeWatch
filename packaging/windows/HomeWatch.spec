@@ -1,3 +1,4 @@
+import os
 # PyInstaller spec for the Windows app. Build from the repository root:
 #   pyinstaller packaging/windows/HomeWatch.spec --noconfirm
 from pathlib import Path
@@ -27,6 +28,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="HomeWatch",
+    icon=os.path.join(SPECPATH, "HomeWatch.ico"),
     console=False,  # runs in the background; logs go to %LOCALAPPDATA%\HomeWatch\homewatch.log
     upx=False,
 )

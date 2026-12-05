@@ -14,14 +14,27 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 import cv2
 import numpy as np
-from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template, request,
-                   send_file, session, url_for)
+from flask import (
+    Flask,
+    Response,
+    abort,
+    flash,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    session,
+    url_for,
+)
 from werkzeug.security import check_password_hash
 
 from . import __version__, discovery
 from .app import HomeWatch
 from .config import DEFAULT_OBJECTS, CameraConfig
 from .faces import Face
+from .phones import PhoneStore
 from .throttle import LoginThrottle
 
 MAX_LIVE_STREAMS = 8  # each open live view holds one of the server's 16 worker threads
@@ -57,9 +70,34 @@ def create_app(hw: HomeWatch) -> Flask:
         return hmac.new(app.secret_key.encode(), material.encode(), hashlib.sha256).hexdigest()[:32]
 
     # ----------------------------------------------------------------- auth + csrf
+    if getattr(hw, "phones", None) is None:
+        hw.phones = PhoneStore(data / "phones.json")
+
+    def phone_signed_in() -> dict | None:
+        """The phone making this request, if it sent a valid "Authorization: Bearer" key.
+        Browsers never add this header by themselves, so these requests need no CSRF token."""
+        auth = request.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return None
+        if "phone" not in g:
+            g.phone = hw.phones.check(auth[7:].strip(), credential_tag())
+        return g.phone
+
+    def password_ok(user: str, given: str) -> bool:
+        user_ok = hmac.compare_digest(user, hw.cfg.web.username)
+        if hw.cfg.web.password_hash:
+            pw_ok = check_password_hash(hw.cfg.web.password_hash, given)
+        else:
+            pw_ok = hmac.compare_digest(given, hw.cfg.web.password)
+        return user_ok and pw_ok
+
     def login_required(fn):
         @wraps(fn)
         def wrapper(*a, **kw):
+            if request.headers.get("Authorization", "").startswith("Bearer "):
+                if phone_signed_in():
+                    return fn(*a, **kw)
+                return jsonify(error="unauthorised"), 401
             if session.get("user") and not hmac.compare_digest(session.get("cred", ""), credential_tag()):
                 session.clear()  # signed in before the password was changed
             if not session.get("user"):
@@ -71,7 +109,9 @@ def create_app(hw: HomeWatch) -> Flask:
 
     @app.before_request
     def csrf_protect():
-        if request.method == "POST" and request.endpoint != "login":
+        if request.method == "POST" and request.endpoint not in ("login", "phone_login"):
+            if phone_signed_in():
+                return
             token = request.form.get("csrf") or request.headers.get("X-CSRF-Token")
             if not token or not hmac.compare_digest(token, session.get("csrf", "")):
                 abort(400, "Invalid CSRF token")
@@ -159,13 +199,7 @@ def create_app(hw: HomeWatch) -> Flask:
             if wait:
                 flash(f"Too many wrong passwords. Try again in {int(wait) + 1} seconds.")
                 return render_template("login.html"), 429
-            user_ok = hmac.compare_digest(request.form.get("username", ""), hw.cfg.web.username)
-            given = request.form.get("password", "")
-            if hw.cfg.web.password_hash:
-                pw_ok = check_password_hash(hw.cfg.web.password_hash, given)
-            else:
-                pw_ok = hmac.compare_digest(given, hw.cfg.web.password)
-            if user_ok and pw_ok:
+            if password_ok(request.form.get("username", ""), request.form.get("password", "")):
                 throttle.succeeded(addr)
                 session.clear()
                 session.permanent = True
@@ -642,13 +676,16 @@ def create_app(hw: HomeWatch) -> Flask:
                                        person=a.get("person"), unknown_only=a.get("unknown") == "1",
                                        limit=max(1, min(200, a.get("limit", 50, type=int)))))
 
+    from .web_mobile import register_mobile
     from .web_pages import register_pages
     from .web_settings import register_settings
 
     helpers = {"login_required": login_required, "send": _send, "data": data,
-               "credential_tag": credential_tag, "throttle": throttle}
+               "credential_tag": credential_tag, "throttle": throttle, "password_ok": password_ok,
+               "status": lambda: _status(hw)}
     register_pages(app, hw, helpers)
     register_settings(app, hw, helpers)
+    register_mobile(app, hw, helpers)
     return app
 
 

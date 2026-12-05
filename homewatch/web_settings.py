@@ -16,14 +16,24 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from flask import Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import (
+    Response,
+    abort,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import __version__, discovery
-from .recorder import ENCODER_NAMES, ENCODERS
-from .safety import safe_folder
 from .config import DEVICES, LAYOUTS, CameraConfig, config_dict
 from .detector import COCO_CLASSES
+from .recorder import ENCODER_NAMES, ENCODERS
+from .safety import safe_folder
 
 COMMON_OBJECTS = ["person", "car", "truck", "bus", "motorcycle", "bicycle", "dog", "cat", "bird",
                   "horse", "backpack", "handbag", "suitcase", "umbrella"]
@@ -543,9 +553,13 @@ def register_settings(app, hw, h):
                 changed = (host, port) != (web.host, web.port)
                 cfg.web = replace(web, host=host, port=port)
                 persist("Network access saved", "web address or port" if changed else None)
+            elif action == "phone_remove":
+                if hw.phones.remove(f.get("phone", "")):
+                    flash("Phone removed. It's signed out now.")
             return redirect(url_for("settings_access"))
         return page("access", web=web, lan_open=web.host not in ("127.0.0.1", "localhost", "::1"),
-                    lan_hint=_lan_address())
+                    lan_hint=_lan_address(), tailscale=_tailscale_address(),
+                    phones=hw.phones.all(credential_tag()))
 
     # ------------------------------------------------------------------ system
     @app.get("/settings/system")
@@ -619,3 +633,24 @@ def _lan_address() -> str:
         return ""
     finally:
         s.close()
+
+
+def _tailscale_address() -> str:
+    """This computer's Tailscale address (100.64.0.0/10), if Tailscale is running."""
+    import ipaddress
+
+    try:
+        import psutil
+        addrs = psutil.net_if_addrs()
+    except Exception:  # noqa: BLE001
+        return ""
+    cgnat = ipaddress.ip_network("100.64.0.0/10")
+    for name, items in addrs.items():
+        for a in items:
+            try:
+                ip = ipaddress.ip_address(a.address.split("%")[0])
+            except ValueError:
+                continue
+            if ip.version == 4 and ip in cgnat:
+                return str(ip)
+    return ""

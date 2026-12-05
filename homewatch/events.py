@@ -156,8 +156,10 @@ class EventStore:
         return self._row(r) if r else None
 
     def _filters(self, camera=None, label=None, person=None, unknown_only=False, since=None, until=None,
-                 starred_only=False):
+                 starred_only=False, before_id=None):
         q, args = [], []
+        if before_id:
+            q.append("AND id < ?"); args.append(before_id)
         if camera:
             q.append("AND camera=?"); args.append(camera)
         if label:
@@ -177,8 +179,8 @@ class EventStore:
     def search(self, camera: str | None = None, label: str | None = None, person: str | None = None,
                unknown_only: bool = False, since: float | None = None, until: float | None = None,
                limit: int = 50, offset: int = 0, starred_only: bool = False,
-               oldest_first: bool = False) -> list[dict]:
-        f, args = self._filters(camera, label, person, unknown_only, since, until, starred_only)
+               oldest_first: bool = False, before_id: int | None = None) -> list[dict]:
+        f, args = self._filters(camera, label, person, unknown_only, since, until, starred_only, before_id)
         order = ("ORDER BY started ASC, id ASC LIMIT ? OFFSET ?" if oldest_first
                  else "ORDER BY started DESC, id DESC LIMIT ? OFFSET ?")
         q = " ".join(["SELECT * FROM events WHERE 1=1", *f, order])
