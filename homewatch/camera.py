@@ -158,6 +158,7 @@ class CameraWorker(threading.Thread):
         self.source = None
         self.encoder = None    # recorder.EncoderChoice shared by all cameras (set by the app)
         self.segments: SegmentRecorder | None = None   # main stream copied to disk (two-stream cameras)
+        self._joins: list[threading.Thread] = []        # clips still being joined from pieces
         self.motion = MotionDetector(cam.motion_threshold)
         self.preroll = PreRollBuffer(cfg.events.pre_roll_seconds, cam.record_fps)
         self.event: ActiveEvent | None = None
@@ -216,11 +217,15 @@ class CameraWorker(threading.Thread):
                     self._end_event(time.time())  # stream died mid-event
                 self._halt.wait(max(0.0, tick - (time.monotonic() - t0)))
         finally:
-            if self.event:
-                self._end_event(time.time())
-            src.close()
+            # Shutting down: finish the recording in progress, then wait for clips still being
+            # joined, so nothing recorded is lost.
             if self.segments:
                 self.segments.close()
+            if self.event:
+                self._end_event(time.time(), final=True)
+            for t in self._joins:
+                t.join(timeout=30)
+            src.close()
 
     def stop(self):
         self._halt.set()
@@ -335,15 +340,20 @@ class CameraWorker(threading.Thread):
         self.notifier.event(self.cam, "event_start",
                             {"event_id": eid, "labels": sorted({d.label for d in dets})}, snap)
 
-    def _end_event(self, now: float):
+    def _end_event(self, now: float, final: bool = False):
         ev, self.event = self.event, None
         if ev.writer:
             ev.writer.close()
         self.store.update(ev.id, ended=now)
         if self.segments and ev.clip:
             start = ev.started - self.cfg.events.pre_roll_seconds
-            threading.Thread(target=self._join_clip, args=(self.segments, ev.id, ev.clip, start, now),
-                             daemon=True, name=f"clip-{ev.id}").start()
+            if final:
+                self._join_clip(self.segments, ev.id, ev.clip, start, now, wait=False)
+            else:
+                t = threading.Thread(target=self._join_clip, args=(self.segments, ev.id, ev.clip, start, now),
+                                     daemon=True, name=f"clip-{ev.id}")
+                self._joins = [j for j in self._joins if j.is_alive()] + [t]
+                t.start()
         if ev.unknown_embeddings:
             self.notifier.state(self.cam, "unknown_face", False)
         if self._person_state:
@@ -355,9 +365,12 @@ class CameraWorker(threading.Thread):
                              "unknown_faces": len(ev.unknown_embeddings),
                              "duration": round(now - ev.started, 1)})
 
-    def _join_clip(self, seg: SegmentRecorder, eid: int, rel: str, start: float, end: float):
+    def _join_clip(self, seg: SegmentRecorder, eid: int, rel: str, start: float, end: float, wait: bool = True):
         """Wait for the last piece to be finished, then make the event's clip from the pieces."""
-        time.sleep(seg.SEGMENT * 3 + 2)
+        if wait:
+            deadline = time.monotonic() + seg.SEGMENT * 3 + 2
+            while seg.running and time.monotonic() < deadline:   # stop waiting if HomeWatch is closing
+                time.sleep(0.25)
         if not seg.save_clip(start, end, self.cfg.clip_file(rel)):
             log.warning("[%s] no recording for event %s (main stream unavailable?)", self.cam.name, eid)
             self.store.update(eid, clip="")   # empty: no clip

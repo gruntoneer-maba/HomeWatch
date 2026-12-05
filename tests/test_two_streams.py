@@ -6,7 +6,7 @@ import time
 import cv2
 import pytest
 
-from homewatch import camera, web_settings
+from homewatch import web_settings
 from homewatch.app import HomeWatch
 from homewatch.recorder import SegmentRecorder
 from homewatch.streams import main_stream_for, sub_stream_for
@@ -77,13 +77,12 @@ class FakeSegments:
 
 @pytest.mark.parametrize("ok", [True, False])
 def test_event_clip_from_main_stream(cfg, frames, monkeypatch, ok):
-    monkeypatch.setattr(camera.time, "sleep", lambda s: None)
     hw = HomeWatch(cfg, detector=FakeDetector(), face_engine=FakeFaceEngine(), source_factory=lambda url: None)
     w = hw.workers["front_door"]
-    w.segments = FakeSegments(ok)
+    w.segments = FakeSegments(ok)          # SEGMENT = 0: the clip is joined ~2 s after the event
     run_scenario(hw, frames)
     ev = hw.store.search()[0]
-    for _ in range(50):
+    for _ in range(150):
         if w.segments.calls and (ok or hw.store.get(ev["id"])["clip"] == ""):
             break
         time.sleep(0.05)

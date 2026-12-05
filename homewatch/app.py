@@ -36,6 +36,7 @@ class HomeWatch:
         self.face_engine = face_engine
         self.started_at = time.time()
         self.restart = None   # set by the launcher: a callable that restarts the program
+        self.shutdown = None  # set by the Windows launcher: a callable that closes HomeWatch (not Windows)
         self.pending_paths: dict = {}   # folders chosen on the Settings page, used from the next start
         self.pending_moves: list = []
         self.restart_needed: set[str] = set()
@@ -197,7 +198,7 @@ class HomeWatch:
         for w in self.workers.values():
             w.stop()
         for w in self.workers.values():
-            w.join(timeout=10)
+            w.join(timeout=40)     # a camera finishes its recording before it stops
         self.notifier.close()
 
     def cleanup(self) -> int:

@@ -42,10 +42,11 @@ Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{group}\HomeWatch"; Filename: "{app}\HomeWatch.exe"
 Name: "{group}\HomeWatch settings"; Filename: "{app}\HomeWatch.exe"; Parameters: "--settings"
 Name: "{group}\HomeWatch recordings folder"; Filename: "{app}\HomeWatch.exe"; Parameters: "--folder"
-Name: "{group}\Stop HomeWatch"; Filename: "{app}\HomeWatch.exe"; Parameters: "--stop"
+Name: "{group}\Stop HomeWatch"; Filename: "{app}\HomeWatch.exe"; Parameters: "--stop"; Comment: "Close HomeWatch (cameras stop recording). Windows keeps running."
 Name: "{group}\Reset HomeWatch password"; Filename: "{app}\HomeWatch.exe"; Parameters: "--reset-password"
 Name: "{group}\Uninstall HomeWatch"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\HomeWatch"; Filename: "{app}\HomeWatch.exe"; Tasks: desktopicon
+Name: "{userdesktop}\Shut down HomeWatch"; Filename: "{app}\HomeWatch.exe"; Parameters: "--stop"; Comment: "Close HomeWatch (cameras stop recording). Windows keeps running."; Tasks: desktopicon
 Name: "{userstartup}\HomeWatch"; Filename: "{app}\HomeWatch.exe"; Parameters: "--no-browser"; Tasks: startup
 
 [Run]
