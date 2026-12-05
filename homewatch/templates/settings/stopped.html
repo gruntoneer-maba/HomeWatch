@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="empty" style="max-width:520px;margin:10vh auto">
+  <h3 id="stop-title">Shutting down HomeWatch…</h3>
+  <p id="stop-text">Saving recordings in progress. This takes up to a minute.</p>
+  <p class="small faint">Only HomeWatch closes. The computer stays on. Cameras don't record and alerts don't arrive until HomeWatch is started again from the Start menu (HomeWatch) or by signing in to Windows, if it starts with Windows.</p>
+</div>
+<script>
+// HomeWatch keeps answering while it saves recordings; it has stopped once it no longer answers.
+(function(){function poll(){fetch("/api/boot",{cache:"no-store"}).then(function(){setTimeout(poll,1500)})
+ .catch(function(){document.getElementById("stop-title").textContent="HomeWatch has stopped";
+   document.getElementById("stop-text").textContent="Recordings are saved. You can close this page."})}
+ setTimeout(poll,1500)})();
+</script>
+{% endblock %}

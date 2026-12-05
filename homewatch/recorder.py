@@ -353,14 +353,18 @@ class SegmentRecorder:
         return sorted(out, key=lambda x: x[1])
 
     def save_clip(self, start: float, end: float, out: Path) -> bool:
-        """Join the pieces covering [start, end] into an MP4. Pieces still being written are
-        left out, so call this a few seconds after `end`."""
+        """Join the pieces covering [start, end] into an MP4. While recording, the piece still
+        being written is left out, so call this a few seconds after `end`. Once recording has
+        stopped (HomeWatch shutting down), the last piece is complete and is used too."""
         segs = self.segments()
+        finished = not self.running
         chosen = []
         for i, (p, s) in enumerate(segs):
             nxt = segs[i + 1][1] if i + 1 < len(segs) else None
-            if nxt is None:
+            if nxt is None and not finished:
                 break                       # still being written
+            if nxt is None:
+                nxt = s + self.SEGMENT * 2
             if nxt > start and s <= end:
                 chosen.append(p)
         if not chosen:
@@ -389,5 +393,7 @@ class SegmentRecorder:
             tmp.unlink(missing_ok=True)
 
     def close(self):
+        """Stop recording; the piece being written is closed off."""
         self._halt.set()
         self._stop_proc()
+        self.running = False

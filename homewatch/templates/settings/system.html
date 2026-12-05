@@ -3,7 +3,9 @@
 <section class="panel">
   <div class="panel-head"><h2>System</h2>
     {% if can_restart %}<form method="post" action="/settings/system/restart" onsubmit="return confirm('Restart HomeWatch now? Cameras pause for a few seconds.')">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="sm"><svg class="icon sm"><use href="#i-refresh"/></svg>Restart HomeWatch</button></form>{% endif %}</div>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="sm"><svg class="icon sm"><use href="#i-refresh"/></svg>Restart HomeWatch</button></form>{% endif %}
+    {% if can_shutdown %}<form method="post" action="/settings/system/shutdown" onsubmit="return confirm('Shut down HomeWatch?\n\nCameras stop recording and alerts stop until you start HomeWatch again. Recordings in progress are saved first.\n\nOnly the HomeWatch program closes. The computer stays on.')">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="sm danger"><svg class="icon sm"><use href="#i-power"/></svg>Shut down HomeWatch</button></form>{% endif %}</div>
   <div class="kv">
     <div><b>{{ info.version }}</b><span>HomeWatch version</span></div>
     <div><b>{{ info.device }}</b><span>Object detection</span></div>

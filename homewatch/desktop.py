@@ -507,13 +507,15 @@ def main(argv=None) -> int:
     app = create_app(hw)
 
     def shutdown():
-        log.info("Stop requested, shutting down...")
+        log.info("Stop requested, shutting down HomeWatch (the computer stays on)...")
         try:
             hw.stop()
         finally:
             logging.shutdown()
             os._exit(0)
 
+    # "Shut down HomeWatch" on the web page: answer the page first, then close this program only.
+    hw.shutdown = lambda: threading.Timer(0.8, shutdown).start()
     watch_for_stop(root, shutdown)
     if not args.no_browser:
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()

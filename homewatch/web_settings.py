@@ -139,6 +139,7 @@ def register_settings(app, hw, h):
         return render_template(f"settings/{name}.html", section=name, sections=SECTIONS,
                                page_title="System" if name == "system" else "Settings",
                                restart_needed=sorted(hw.restart_needed), can_restart=bool(hw.restart),
+                               can_shutdown=bool(hw.shutdown),
                                config_file=cfg.source, **kw)
 
     def persist(message: str, restart_reason: str | None = None):
@@ -657,6 +658,17 @@ def register_settings(app, hw, h):
         hw.restart(moves)
         return render_template("settings/restarting.html", page_title="Restarting", moving=bool(moves),
                                port=cfg.web.port, boot=hw.started_at)
+
+    @app.post("/settings/system/shutdown")
+    @login_required
+    def settings_shutdown():
+        """Close the HomeWatch program. Windows (or whatever it runs on) keeps running."""
+        if not hw.shutdown:
+            flash("This copy of HomeWatch can't shut itself down. Stop it the way you started it", "error")
+            return redirect(url_for("settings_system"))
+        app.logger.warning("HomeWatch shut down from the web page (%s)", request.remote_addr)
+        hw.shutdown()
+        return render_template("settings/stopped.html", page_title="HomeWatch stopped")
 
 
 def _lan_address() -> str:
