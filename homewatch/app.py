@@ -13,6 +13,7 @@ from .config import CameraConfig, Config, save_config
 from .events import EventStore
 from .faces import FaceDB, OpenCVFaceEngine
 from .notify import Notifier
+from .recorder import ENCODERS, EncoderChoice
 
 log = logging.getLogger(__name__)
 
@@ -43,19 +44,40 @@ class HomeWatch:
         self.store = EventStore(data / "homewatch.db")
         self.facedb = FaceDB(data / "faces.db", data / "known_faces", cfg.detection.face_match_threshold)
         self.notifier = Notifier(cfg.mqtt, cfg.webhook, cfg.cameras, cfg.email)
+        if source_factory is RtspSource:
+            # read the setting each time so a change applies when a camera restarts
+            source_factory = lambda url: RtspSource(url, hw=self.cfg.detection.hw_decode)  # noqa: E731
         self.source_factory = source_factory
+        self.encoder = EncoderChoice(cfg.events.video_encoder)
         self._cam_lock = threading.Lock()
         self.workers: dict[str, CameraWorker] = {}
         for cam in cfg.cameras:
             if cam.enabled:
-                self.workers[cam.slug] = CameraWorker(cam, cfg, detector, face_engine, self.facedb,
-                                                      self.store, self.notifier, source_factory)
+                self.workers[cam.slug] = self._worker(cam)
         self._stop = threading.Event()
 
     # ------------------------------------------------------------------ cameras (live changes)
     def _worker(self, cam: CameraConfig) -> CameraWorker:
-        return CameraWorker(cam, self.cfg, self.detector, self.face_engine, self.facedb,
-                            self.store, self.notifier, self.source_factory)
+        w = CameraWorker(cam, self.cfg, self.detector, self.face_engine, self.facedb,
+                         self.store, self.notifier, self.source_factory)
+        w.encoder = self.encoder
+        return w
+
+    def set_video_encoder(self, preference: str):
+        """Change the clip encoder; clips already recording keep theirs."""
+        self.encoder.preference = preference if preference in ENCODERS or preference == "auto" else "auto"
+        self.encoder.failed.clear()
+
+    def gpu_status(self) -> dict:
+        cams = []
+        for slug, w in list(self.workers.items()):
+            src = w.source
+            cams.append({"slug": slug, "name": w.cam.name,
+                         "decode": "gpu" if getattr(src, "hw", False) else "cpu",
+                         "online": w.status == "online"})
+        return {"decode_enabled": self.cfg.detection.hw_decode, "cameras": cams,
+                "encoder": self.encoder.status(),
+                "detector": getattr(self.detector, "device", "cpu")}
 
     def _announce(self, cam: CameraConfig):
         mqtt = getattr(self.notifier, "mqtt", None)
@@ -163,7 +185,9 @@ class HomeWatch:
                 "limit_bytes": int(self.cfg.events.max_storage_gb * 1024 ** 3)}
         self._storage_cache = (now, info)
         return info
+
     def start(self):
+        self.encoder.probe_in_background()
         for w in self.workers.values():
             w.start()
         threading.Thread(target=self._retention_loop, daemon=True, name="retention").start()

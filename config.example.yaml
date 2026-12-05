@@ -37,6 +37,7 @@ detection:
   model_dir: models                # downloaded automatically on first start
   face_match_threshold: 0.40       # raise (e.g. 0.45) if strangers get mislabelled
   device: auto                     # auto | directml (Windows GPU) | cuda | cpu
+  hw_decode: true                  # decode camera video on the graphics card when it can
 
 events:
   pre_roll_seconds: 3
@@ -44,6 +45,7 @@ events:
   max_event_seconds: 120
   retention_days: 14               # starred events are always kept
   max_storage_gb: 0                # 0 = no limit; otherwise oldest clips go first
+  video_encoder: auto              # auto | nvenc | amf | qsv | mf | cpu (who compresses clips)
 
 ui:
   title: HomeWatch

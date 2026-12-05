@@ -26,6 +26,7 @@ Self-hosted CCTV for IP cameras with **object detection**, **face recognition**,
 - **One-tap enrolment**: name an unknown face from an event and that person is recognised from then on
 - **Home Assistant over MQTT** with auto-discovery: motion, person, unknown-face, last-person and last-object sensors, plus a snapshot camera per CCTV camera. Webhooks are also supported
 - **Graphics-card acceleration**: object detection can run on the GPU through ONNX Runtime. That means DirectML on Windows (any DirectX 12 card from NVIDIA, AMD or Intel, no CUDA install needed) or CUDA on Linux, and it falls back to the processor by itself
+- **Video on the graphics card**: camera streams are decoded on the card (D3D11VA/DXVA on Windows) and clips are compressed by its own encoder (NVIDIA NVENC, AMD AMF, Intel Quick Sync or Windows Media Foundation, found automatically). Anything the card can't do drops back to the processor, and live pictures are only drawn while someone is watching
 - Login-protected web UI with CSRF protection, automatic retention cleanup and a storage limit
 
 All models come from the [OpenCV model zoo](https://github.com/opencv/opencv_zoo) under the Apache-2.0 licence and are downloaded automatically. No PyTorch is needed.

@@ -20,6 +20,7 @@ from flask import Response, abort, flash, jsonify, redirect, render_template, re
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import __version__, discovery
+from .recorder import ENCODER_NAMES, ENCODERS
 from .safety import safe_folder
 from .config import DEVICES, LAYOUTS, CameraConfig, config_dict
 from .detector import COCO_CLASSES
@@ -52,6 +53,7 @@ class _RingHandler(logging.Handler):
             pass
 
 
+ENCODER_CHOICES = ("auto", *ENCODERS)
 RING = _RingHandler()
 
 
@@ -310,18 +312,32 @@ def register_settings(app, hw, h):
                     flash(problem, "error")
                     return redirect(url_for("settings_detection"))
             restart = device != d.device or model_dir != d.model_dir or (d.use_cuda and device != "cuda")
-            cfg.detection = replace(d, device=device, use_cuda=False, model_dir=model_dir,
+            hw_decode = d.hw_decode
+            if f.get("gpu_section"):
+                hw_decode = f.get("hw_decode") == "1"
+                enc = f.get("video_encoder") if f.get("video_encoder") in ENCODER_CHOICES else "auto"
+                if enc != cfg.events.video_encoder:
+                    cfg.events = replace(cfg.events, video_encoder=enc)
+                    hw.set_video_encoder(enc)
+            cfg.detection = replace(d, device=device, use_cuda=False, model_dir=model_dir, hw_decode=hw_decode,
                                     face_match_threshold=round(_f(f, "face_threshold", 0.3, 0.8, 0.4), 2),
                                     face_min_size=_f(f, "face_min_size", 20, 200, 40, int))
             hw.facedb.threshold = cfg.detection.face_match_threshold
-            persist("Detection settings saved", "detection processor or models folder" if restart else None)
+            reasons = []
+            if restart:
+                reasons.append("detection processor or models folder")
+            if hw_decode != d.hw_decode:
+                reasons.append("video decoding")
+            persist("Detection settings saved", " and ".join(reasons) or None)
             return redirect(url_for("settings_detection"))
         try:
             import onnxruntime as ort
             providers = ort.get_available_providers()
         except Exception:  # noqa: BLE001
             providers = []
-        return page("detection", d=d, running_on=getattr(hw.detector, "device", "CPU"), providers=providers)
+        return page("detection", d=d, running_on=getattr(hw.detector, "device", "CPU"), providers=providers,
+                    gpu=hw.gpu_status(), encoder_pref=cfg.events.video_encoder,
+                    encoder_names=ENCODER_NAMES)
 
     # ------------------------------------------------------------------ recording & storage
     @app.route("/settings/recording", methods=["GET", "POST"])
@@ -540,7 +556,9 @@ def register_settings(app, hw, h):
             w = hw.workers.get(c.slug)
             age = time.time() - w.last_frame_at if w and w.last_frame_at else None
             rows.append({"cam": c, "status": w.status if w else "disabled", "fps": round(w.fps, 1) if w else 0,
-                         "age": age, "recording": bool(w and w.event)})
+                         "age": age, "recording": bool(w and w.event),
+                         "decode": ("Graphics card" if getattr(w.source, "hw", False) else "Processor")
+                         if w and w.source and w.status == "online" else None})
         info = {"version": __version__, "python": platform.python_version(), "os": f"{platform.system()} {platform.release()}",
                 "device": getattr(hw.detector, "device", "CPU"), "uptime": time.time() - hw.started_at,
                 "events": hw.store.count(), "people": len(hw.facedb.people())}
@@ -552,6 +570,7 @@ def register_settings(app, hw, h):
             info["proc_ram"] = psutil.Process().memory_info().rss
         except Exception:  # noqa: BLE001
             pass
+        info["encoder"] = hw.encoder.status()["current_name"]
         return page("system", rows=rows, info=info, storage=hw.storage(max_age=30), log=list(RING.lines)[-250:])
 
     @app.get("/settings/system/log.txt")

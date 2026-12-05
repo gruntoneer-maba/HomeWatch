@@ -31,8 +31,11 @@ COLORS = {"known": (80, 200, 80), "unknown": (40, 40, 230), "object": (230, 160,
 class RtspSource:
     """Reads frames on a background thread and keeps only the newest (avoids RTSP lag)."""
 
-    def __init__(self, url: str):
+    def __init__(self, url: str, hw: bool = True):
         self.url = url
+        self.want_hw = hw
+        self.hw = False          # True while the graphics card decodes this stream
+        self._hw_broken = False  # opening with the card failed once: stay on the processor
         self._frame: np.ndarray | None = None
         self._seq = 0
         self._lock = threading.Lock()
@@ -44,26 +47,60 @@ class RtspSource:
     def _run(self):
         backoff = 1
         while not self._stop.is_set():
-            cap = cv2.VideoCapture(int(self.url) if self.url.isdigit() else self.url, cv2.CAP_FFMPEG
-                                   if not self.url.isdigit() else cv2.CAP_ANY)
+            cap = self._open()
             if not cap.isOpened():
                 self.connected = False
+                self._hw_broken = False
                 log.warning("Cannot open %s - retrying in %ss", _redact(self.url), backoff)
                 self._stop.wait(backoff)
                 backoff = min(backoff * 2, 30)
                 continue
             log.info("Connected to %s", _redact(self.url))
             self.connected, backoff = True, 1
+            got = 0
             while not self._stop.is_set():
                 ok, frame = cap.read()
                 if not ok:
-                    log.warning("Stream lost: %s", _redact(self.url))
+                    if self.hw and got == 0:
+                        # opened on the card but no picture came out: use the processor next time
+                        self._hw_broken = True
+                        log.warning("No picture from graphics card decoding for %s - "
+                                    "switching to the processor", _redact(self.url))
+                    else:
+                        log.warning("Stream lost: %s", _redact(self.url))
                     break
+                got += 1
                 with self._lock:
                     self._frame, self._seq = frame, self._seq + 1
             self.connected = False
             cap.release()
             self._stop.wait(1)
+
+    def _open(self):
+        if self.url.isdigit():
+            self.hw = False
+            return cv2.VideoCapture(int(self.url), cv2.CAP_ANY)
+        accel = getattr(cv2, "CAP_PROP_HW_ACCELERATION", None)
+        if self.want_hw and not self._hw_broken and accel is not None:
+            params = [accel, getattr(cv2, "VIDEO_ACCELERATION_ANY", 1)]
+            try:
+                cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG, params)
+            except cv2.error:
+                cap = None
+            if cap is not None and cap.isOpened():
+                self.hw = cap.get(accel) > 0
+                if not self.hw:
+                    log.info("Graphics card decoding not available for %s - using the processor",
+                             _redact(self.url))
+                return cap
+            if cap is not None:
+                cap.release()
+            # the stream may be fine but the card refused it: try once more without
+            self._hw_broken = True
+            log.info("Opening %s with graphics card decoding failed - trying the processor",
+                     _redact(self.url))
+        self.hw = False
+        return cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
 
     def read(self) -> tuple[int, np.ndarray | None]:
         with self._lock:
@@ -106,6 +143,8 @@ class CameraWorker(threading.Thread):
         self.detector, self.face_engine, self.facedb = detector, face_engine, facedb
         self.store, self.notifier = store, notifier
         self.source_factory = source_factory
+        self.source = None
+        self.encoder = None    # recorder.EncoderChoice shared by all cameras (set by the app)
         self.motion = MotionDetector(cam.motion_threshold)
         self.preroll = PreRollBuffer(cfg.events.pre_roll_seconds, cam.record_fps)
         self.event: ActiveEvent | None = None
@@ -114,9 +153,9 @@ class CameraWorker(threading.Thread):
         self._motion_state = False
         self._person_state = False
         self._overlay: tuple[float, list[Detection], list[Face]] = (0.0, [], [])
-        self._live_jpeg: bytes | None = None
+        self._live_state: tuple | None = None   # (time, detections, faces, recording)
+        self._live_cache: tuple | None = None   # (frame number, picture, jpeg) - made on demand
         self._live_small: tuple[int, bytes] | None = None   # (frame number, jpeg) for big grids
-        self._live_frame: np.ndarray | None = None
         self._raw_frame: np.ndarray | None = None
         self._live_seq = 0
         self._live_lock = threading.Lock()
@@ -132,7 +171,7 @@ class CameraWorker(threading.Thread):
 
     # ------------------------------------------------------------------ thread loop
     def run(self):
-        src = self.source_factory(self.cam.url)
+        src = self.source = self.source_factory(self.cam.url)
         tick = 1.0 / self.cam.record_fps
         every = max(1, round(self.cam.record_fps / self.cam.analysis_fps))
         n, last_seq = 0, -1
@@ -254,7 +293,8 @@ class CameraWorker(threading.Thread):
             (self.clips_dir / day).mkdir(exist_ok=True)
             rel = f"clips/{self.cam.slug}/{day}/{eid}.mp4"
             h, w = frame.shape[:2]
-            ev.writer = ClipWriter(self.cfg.clip_file(rel), self.cam.record_fps, (w - w % 2, h - h % 2))
+            ev.writer = ClipWriter(self.cfg.clip_file(rel), self.cam.record_fps, (w - w % 2, h - h % 2),
+                                   encoder=self.encoder)
             ev.clip = rel
             for f in self.preroll.drain():
                 ev.writer.write(f)
@@ -305,9 +345,21 @@ class CameraWorker(threading.Thread):
         return img
 
     def _update_live(self, frame: np.ndarray, now: float):
+        """Only remembers the newest frame. The picture for the live view is drawn and
+        compressed when someone actually looks at it (see live_jpeg)."""
         t, dets, faces = self._overlay
         if now - t > 1.5:   # stale boxes disappear
             dets, faces = [], []
+        if self.last_frame_at:
+            dt = max(1e-3, now - self.last_frame_at)
+            self.fps = 0.9 * self.fps + 0.1 * (1.0 / dt) if self.fps else 1.0 / dt
+        self.last_frame_at = now
+        with self._live_lock:
+            self._raw_frame = frame
+            self._live_state = (now, dets, faces, self.event is not None)
+            self._live_seq += 1
+
+    def _render_live(self, frame: np.ndarray, now: float, dets, faces, recording: bool) -> np.ndarray:
         h, w = frame.shape[:2]
         img = self._annotate(frame, dets, faces)
         if w > 1280:
@@ -316,35 +368,43 @@ class CameraWorker(threading.Thread):
             zh, zw = img.shape[:2]
             pts = np.array([[int(x * zw), int(y * zh)] for x, y in self.cam.zone], np.int32)
             cv2.polylines(img, [pts], True, (0, 200, 255), 1, cv2.LINE_AA)
-        if self.event:
+        if recording:
             cv2.circle(img, (20, 20), 8, (0, 0, 255), -1)
         cv2.putText(img, datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M:%S"),
                     (36, 27), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
-        jpg = self._jpeg(img, 70)
-        if self.last_frame_at:
-            dt = max(1e-3, now - self.last_frame_at)
-            self.fps = 0.9 * self.fps + 0.1 * (1.0 / dt) if self.fps else 1.0 / dt
-        self.last_frame_at = now
+        return img
+
+    def _live_image(self) -> tuple[int, np.ndarray | None, bytes | None]:
+        """(frame number, annotated picture, full-size JPEG), made once per frame on demand."""
         with self._live_lock:
-            self._live_jpeg = jpg
-            self._live_frame = img
-            self._raw_frame = frame
-            self._live_seq += 1
+            seq, frame, state = self._live_seq, self._raw_frame, self._live_state
+            if self._live_cache and self._live_cache[0] == seq:
+                return self._live_cache
+        if frame is None or state is None:
+            return seq, None, None
+        img = self._render_live(frame, *state)
+        jpg = self._jpeg(img, 70)
+        with self._live_lock:
+            if not self._live_cache or self._live_cache[0] < seq:
+                self._live_cache = (seq, img, jpg)
+        return seq, img, jpg
 
     def live_jpeg(self, width: int | None = None) -> bytes | None:
         """Latest annotated picture; with width, a smaller copy (cached per frame) for big grids."""
+        seq, img, jpg = self._live_image()
+        if img is None:
+            return None
+        if not width or img.shape[1] <= width:
+            return jpg
         with self._live_lock:
-            if not width or self._live_frame is None or self._live_frame.shape[1] <= width:
-                return self._live_jpeg
-            if self._live_small and self._live_small[0] == self._live_seq:
+            if self._live_small and self._live_small[0] == seq:
                 return self._live_small[1]
-            frame, seq = self._live_frame, self._live_seq
-        h, w = frame.shape[:2]
-        small = cv2.resize(frame, (width, max(1, int(h * width / w))), interpolation=cv2.INTER_AREA)
-        jpg = self._jpeg(small, 70)
+        h, w = img.shape[:2]
+        small = cv2.resize(img, (width, max(1, int(h * width / w))), interpolation=cv2.INTER_AREA)
+        sjpg = self._jpeg(small, 70)
         with self._live_lock:
-            self._live_small = (seq, jpg)
-        return jpg
+            self._live_small = (seq, sjpg)
+        return sjpg
 
     def raw_snapshot(self) -> np.ndarray | None:
         """Latest picture without overlays (used to draw a detection zone)."""
