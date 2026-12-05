@@ -13,6 +13,23 @@
       <span class="hint">{% if providers %}Available here: {{ providers|map('replace', 'ExecutionProvider', '')|map('replace', 'Dml', 'DirectML')|join(', ') }}.{% endif %}
         If the graphics card can't be used, HomeWatch falls back to the processor by itself.</span></label>
   </div>
+  <h3 style="margin:22px 0 6px">Video on the graphics card</h3>
+  <p class="hint" style="margin:0 0 12px">Unpacking camera video and compressing clips are the heaviest jobs after detection. The graphics card can do both and leave the processor free.</p>
+  <input type="hidden" name="gpu_section" value="1">
+  <div class="form-grid">
+    <div class="field">
+      <label class="check"><input type="checkbox" name="hw_decode" value="1" {{ 'checked' if d.hw_decode }}>
+        <span>Decode camera video on the graphics card<small>{% set on_gpu = gpu.cameras|selectattr('decode', 'equalto', 'gpu')|list|length %}{% set online = gpu.cameras|selectattr('online')|list|length %}{% if online %}Now: {{ on_gpu }} of {{ online }} camera{{ 's' if online != 1 }} on the graphics card.{% else %}No cameras connected yet.{% endif %} A camera the card can't handle stays on the processor.</small></span></label>
+    </div>
+    <label class="field">Compress clips with
+      <select name="video_encoder">
+        <option value="auto" {{ 'selected' if encoder_pref == 'auto' }}>Automatic: graphics card if there is one</option>
+        {% for key, name in encoder_names.items() %}
+        <option value="{{ key }}" {{ 'selected' if encoder_pref == key }}>{{ name }}{% if gpu.encoder.available is not none and key not in gpu.encoder.available %} (not found here){% endif %}</option>{% endfor %}
+      </select>
+      <span class="hint">{% if gpu.encoder.probing %}Checking which encoders this computer has…{% else %}Now using: {{ gpu.encoder.current_name }}.{% if gpu.encoder.failed %} Stopped using {% for k in gpu.encoder.failed %}{{ encoder_names[k] }}{{ ', ' if not loop.last }}{% endfor %} after it failed.{% endif %}{% endif %}
+        If the card's encoder fails, recording carries on with the processor.</span></label>
+  </div>
   <h3 style="margin:22px 0 10px">Face recognition</h3>
   <div class="form-grid">
     <label class="field">Match strictness
@@ -27,7 +44,7 @@
     <div class="path-field"><input name="model_dir" value="{{ d.model_dir }}" spellcheck="false"></div>
     <span class="hint">Where the detection models are kept. Missing models are downloaded and checked here at the next start.</span></label>
   <div class="form-actions"><button class="primary">Save changes</button>
-    <span class="small muted">Processor and folder changes apply after a restart. The rest apply now.</span></div>
+    <span class="small muted">Detection processor, video decoding and folder changes apply after a restart. The rest apply now.</span></div>
 </form>
 <script src="{{ url_for('static', filename='settings.js') }}?v={{ version }}"></script>
 {% endblock %}

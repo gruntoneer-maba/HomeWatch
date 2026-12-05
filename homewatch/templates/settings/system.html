@@ -7,6 +7,7 @@
   <div class="kv">
     <div><b>{{ info.version }}</b><span>HomeWatch version</span></div>
     <div><b>{{ info.device }}</b><span>Object detection</span></div>
+    <div><b>{{ info.encoder }}</b><span>Clip recording</span></div>
     <div><b>{{ (info.uptime // 86400)|int }} d {{ ((info.uptime % 86400) // 3600)|int }} h {{ ((info.uptime % 3600) // 60)|int }} min</b><span>Running for</span></div>
     {% if info.cpu is defined %}<div><b>{{ info.cpu|round|int }}%</b><span>Processor in use (whole computer)</span></div>
     <div><b>{{ info.ram }}</b><span>Memory in use</span></div>
@@ -25,6 +26,7 @@
     <tr><td style="font-weight:600">{{ r.cam.name }}</td>
       <td><span class="status"><span class="dot {{ 'rec' if r.recording else r.status }}"></span>{{ 'Recording' if r.recording else ('Paused' if r.status == 'disabled' else r.status|capitalize) }}</span></td>
       <td class="small muted">{{ r.fps }} fps</td>
+      <td class="small muted">{% if r.decode %}Decoded on the {{ r.decode|lower }}{% endif %}</td>
       <td class="small muted">{% if r.age is not none %}Last picture {{ r.age|round(1) }} s ago{% else %}No picture yet{% endif %}</td></tr>
     {% endfor %}
   </table>

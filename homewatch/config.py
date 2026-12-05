@@ -43,6 +43,7 @@ class DetectionConfig:
     face_min_size: int = 40              # px - ignore tiny faces
     device: str = "auto"                 # auto | directml | cuda | cpu (where object detection runs)
     use_cuda: bool = False               # older setting; same as device: cuda
+    hw_decode: bool = True               # decode camera streams on the graphics card when possible
 
 
 @dataclass
@@ -52,6 +53,7 @@ class EventConfig:
     max_event_seconds: float = 120.0
     retention_days: int = 14
     max_storage_gb: float = 0.0          # 0 = no limit; otherwise oldest clips go first
+    video_encoder: str = "auto"          # auto | nvenc | amf | qsv | mf | cpu (clip compression)
 
 
 @dataclass

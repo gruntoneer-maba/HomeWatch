@@ -5,6 +5,7 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 from collections import deque
 from pathlib import Path
 
@@ -54,33 +55,166 @@ def _no_window() -> dict:
     return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)}
 
 
-class ClipWriter:
-    """Writes frames to an MP4. Uses ffmpeg/libx264 when available, else OpenCV mp4v."""
+# Video encoders, best first. Each: (ffmpeg codec, extra arguments, pixel format fed to it).
+ENCODERS: dict[str, tuple[str, list[str], str]] = {
+    "nvenc": ("h264_nvenc", ["-preset", "p4", "-rc", "vbr", "-cq", "28", "-b:v", "0"], "yuv420p"),
+    "amf": ("h264_amf", ["-quality", "speed", "-rc", "cqp", "-qp_i", "26", "-qp_p", "28"], "nv12"),
+    "qsv": ("h264_qsv", ["-preset", "veryfast", "-global_quality", "26"], "nv12"),
+    "mf": ("h264_mf", ["-hw_encoding", "1", "-b:v", "3M"], "nv12"),
+    "cpu": ("libx264", ["-preset", "veryfast", "-crf", "26"], "yuv420p"),
+}
+ENCODER_NAMES = {"nvenc": "NVIDIA (NVENC)", "amf": "AMD (AMF)", "qsv": "Intel Quick Sync",
+                 "mf": "Windows Media Foundation", "cpu": "Processor (x264)"}
+HW_ORDER = ("nvenc", "amf", "qsv", "mf")
 
-    def __init__(self, path: Path, fps: float, size: tuple[int, int]):
+
+class EncoderChoice:
+    """Works out which H.264 encoder to use for clips and remembers failures.
+
+    Graphics card encoders are tried with a tiny test clip when HomeWatch starts; one that
+    fails later while recording is dropped and the processor takes over.
+    """
+
+    def __init__(self, preference: str = "auto"):
+        self.preference = preference if preference in ENCODERS or preference == "auto" else "auto"
+        self.available: list[str] | None = None    # None = not probed yet
+        self.failed: set[str] = set()
+        self._lock = threading.Lock()
+
+    def probe(self, ffmpeg: str | None = None, timeout: float = 15.0) -> list[str]:
+        ffmpeg = ffmpeg or shutil.which("ffmpeg")
+        found: list[str] = []
+        if ffmpeg:
+            for key in HW_ORDER:
+                if _try_encoder(ffmpeg, key, timeout):
+                    found.append(key)
+            found.append("cpu")
+        with self._lock:
+            self.available = found
+        if found:
+            log.info("Clip encoders available: %s", ", ".join(ENCODER_NAMES[k] for k in found))
+        return found
+
+    def probe_in_background(self):
+        threading.Thread(target=self.probe, daemon=True, name="encoder-probe").start()
+
+    def current(self) -> str:
+        with self._lock:
+            avail, failed = self.available, set(self.failed)
+        if self.preference != "auto":
+            if self.preference == "cpu" or self.preference not in failed:
+                return self.preference
+            return "cpu"
+        if not avail:            # still probing: be safe
+            return "cpu"
+        for key in avail:
+            if key not in failed:
+                return key
+        return "cpu"
+
+    def mark_failed(self, key: str):
+        if key == "cpu":
+            return
+        with self._lock:
+            self.failed.add(key)
+        log.warning("%s encoder failed while recording - clips now use the processor",
+                    ENCODER_NAMES.get(key, key))
+
+    def status(self) -> dict:
+        with self._lock:
+            avail = None if self.available is None else list(self.available)
+            failed = sorted(self.failed)
+        cur = self.current()
+        return {"preference": self.preference, "current": cur, "current_name": ENCODER_NAMES[cur],
+                "available": avail, "failed": failed,
+                "gpu": cur != "cpu", "probing": avail is None}
+
+
+def encode_args(key: str) -> list[str]:
+    codec, extra, pix = ENCODERS[key]
+    return ["-c:v", codec, *extra, "-pix_fmt", pix]
+
+
+def _try_encoder(ffmpeg: str, key: str, timeout: float) -> bool:
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+           "-i", "color=c=gray:s=640x360:r=10", "-frames:v", "10", *encode_args(key), "-f", "null", "-"]
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE, timeout=timeout, **_no_window())
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode != 0:
+        log.debug("Encoder %s not usable: %s", key, r.stderr.decode(errors="replace").strip()[:300])
+    return r.returncode == 0
+
+
+_default_choice = EncoderChoice()
+
+
+class ClipWriter:
+    """Writes frames to an MP4 with ffmpeg (graphics card encoder when there is one, else
+    libx264). If the card's encoder stops part way, the clip is restarted on the processor.
+    Without ffmpeg, falls back to OpenCV mp4v."""
+
+    def __init__(self, path: Path, fps: float, size: tuple[int, int],
+                 encoder: EncoderChoice | None = None):
         self.path = path
         self.size = size  # (w, h)
+        self.fps = fps
         self.proc = None
         self.writer = None
-        w, h = size
-        if shutil.which("ffmpeg"):
-            cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
-                   "-s", f"{w}x{h}", "-r", f"{fps:g}", "-i", "-",
-                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
-                   "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)]
-            self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **_no_window())
+        self.choice = encoder or _default_choice
+        self.encoder = "cpu"
+        self._frames: list[np.ndarray] = []   # kept until the encoder proves itself
+        self._ffmpeg = shutil.which("ffmpeg")
+        if self._ffmpeg:
+            self._open(self.choice.current())
         else:
             log.warning("ffmpeg not found - clips use mp4v and may not play in browsers")
             self.writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
 
+    def _open(self, key: str):
+        w, h = self.size
+        self.encoder = key
+        cmd = [self._ffmpeg, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24",
+               "-s", f"{w}x{h}", "-r", f"{self.fps:g}", "-i", "-",
+               *encode_args(key), "-movflags", "+faststart", str(self.path)]
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, **_no_window())
+
+    KEEP = 60   # frames held back so a failed card encoder can be replaced without losing the start
+
     def write(self, frame: np.ndarray):
         if (frame.shape[1], frame.shape[0]) != self.size:
             frame = cv2.resize(frame, self.size)
+        if self.writer is not None:
+            self.writer.write(frame)
+            return
+        if self.encoder != "cpu" and len(self._frames) < self.KEEP:
+            self._frames.append(frame)
+        elif self._frames:
+            self._frames = []
         try:
-            if self.proc:
-                self.proc.stdin.write(frame.tobytes())
-            else:
-                self.writer.write(frame)
+            self.proc.stdin.write(frame.tobytes())
+        except (BrokenPipeError, OSError) as e:
+            self._failed(e)
+
+    def _failed(self, err: Exception):
+        if self.encoder == "cpu":
+            log.error("Clip write failed for %s: %s", self.path, err)
+            return
+        self.choice.mark_failed(self.encoder)
+        replay = self._frames
+        self._frames = []
+        try:
+            self.proc.kill()
+            self.proc.wait(timeout=5)
+        except Exception:  # noqa: BLE001
+            pass
+        self._open("cpu")
+        try:
+            for f in replay:
+                self.proc.stdin.write(f.tobytes())
         except (BrokenPipeError, OSError) as e:
             log.error("Clip write failed for %s: %s", self.path, e)
 
@@ -88,9 +222,18 @@ class ClipWriter:
         if self.proc:
             try:
                 self.proc.stdin.close()
-                self.proc.wait(timeout=30)
+            except (BrokenPipeError, OSError):
+                pass
+            try:
+                code = self.proc.wait(timeout=30)
             except Exception:  # noqa: BLE001
                 self.proc.kill()
+                code = -1
+            if code != 0 and self.encoder != "cpu":
+                # the card's encoder gave up at the end; nothing more to rescue than a log line
+                log.warning("Clip %s: %s encoder exited with %s", self.path.name,
+                            ENCODER_NAMES[self.encoder], code)
+                self.choice.mark_failed(self.encoder)
         if self.writer:
             self.writer.release()
 
