@@ -11,7 +11,7 @@
       <td class="pv">{% if r.status != 'disabled' %}<img data-live="poll" data-every="4000" data-w="320" data-slug="{{ c.slug }}" alt="">{% else %}<div></div>{% endif %}</td>
       <td><a href="/settings/cameras/{{ c.slug }}" style="color:var(--text);font-weight:600">{{ c.name }}</a><br>
         <span class="status"><span class="dot {{ r.status }}"></span>{{ 'Paused' if r.status == 'disabled' else r.status|capitalize }}{% if r.fps %}, {{ r.fps }} fps{% endif %}</span>
-        <span class="small faint" style="margin-left:8px">{{ r.host }}</span></td>
+        <span class="small faint" style="margin-left:8px">{{ r.host }}{% if c.record_url %}, two streams{% endif %}</span></td>
       <td class="small muted" style="max-width:240px">{{ c.objects|join(', ') }}{% if c.face_recognition %}, faces{% endif %}</td>
       <td style="text-align:right;white-space:nowrap">
         <form method="post" action="/settings/cameras/{{ c.slug }}/move"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="dir" value="up">
@@ -25,6 +25,16 @@
     </tr>
     {% endfor %}
   </table>
+  {% set single = rows|selectattr('switchable')|list %}
+  {% if single %}
+  <form method="post" action="/settings/cameras/two-streams" class="row" style="margin-top:16px;gap:16px;align-items:center"
+        onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='Checking cameras…'">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div style="flex:1"><b>Use less processor: two streams</b>
+      <p class="muted small" style="margin:2px 0 0">Watch each camera's small stream for detection and the live view, and record its main stream in full quality without re-encoding it. {{ single|length }} camera{{ 's' if single|length != 1 }} can be switched. Each small stream is checked first.</p></div>
+    <button class="primary">Switch to two streams</button>
+  </form>
+  {% endif %}
   {% else %}
   <div class="empty"><h3>No cameras yet</h3><p>Search your network for cameras, or type a camera's RTSP address.</p>
     <a class="btn primary" href="/cameras/find">Find cameras</a></div>

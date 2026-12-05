@@ -26,7 +26,7 @@
     <tr><td style="font-weight:600">{{ r.cam.name }}</td>
       <td><span class="status"><span class="dot {{ 'rec' if r.recording else r.status }}"></span>{{ 'Recording' if r.recording else ('Paused' if r.status == 'disabled' else r.status|capitalize) }}</span></td>
       <td class="small muted">{{ r.fps }} fps</td>
-      <td class="small muted">{% if r.decode %}Decoded on the {{ r.decode|lower }}{% endif %}</td>
+      <td class="small muted">{% if r.decode %}Decoded on the {{ r.decode|lower }}{% endif %}{% if r.copying %}<br>Main stream recorded by copying{% endif %}</td>
       <td class="small muted">{% if r.age is not none %}Last picture {{ r.age|round(1) }} s ago{% else %}No picture yet{% endif %}</td></tr>
     {% endfor %}
   </table>

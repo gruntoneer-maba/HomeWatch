@@ -34,6 +34,7 @@ from .config import DEVICES, LAYOUTS, CameraConfig, config_dict
 from .detector import COCO_CLASSES
 from .recorder import ENCODER_NAMES, ENCODERS
 from .safety import safe_folder
+from .streams import main_stream_for, stream_answers, sub_stream_for
 
 COMMON_OBJECTS = ["person", "car", "truck", "bus", "motorcycle", "bicycle", "dog", "cat", "bird",
                   "horse", "backpack", "handbag", "suitcase", "umbrella"]
@@ -180,7 +181,8 @@ def register_settings(app, hw, h):
         for c in cfg.cameras:
             w = hw.workers.get(c.slug)
             rows.append({"cam": c, "status": w.status if w else "disabled", "fps": round(getattr(w, "fps", 0), 1) if w else 0,
-                         "host": urlsplit(c.url).hostname or c.url})
+                         "host": urlsplit(c.url).hostname or c.url,
+                         "switchable": not c.record_url and sub_stream_for(c.url) is not None})
         return page("cameras", rows=rows, d=cfg.discovery)
 
     @app.post("/settings/cameras/default-login")
@@ -206,7 +208,9 @@ def register_settings(app, hw, h):
         if cam is None:
             abort(404)
         url, password = split_url(cam.url)
+        record_url, _ = split_url(cam.record_url) if cam.record_url else ("", "")
         return page("camera", cam=cam, slug=slug, url=url, has_password=bool(password),
+                    record_url=record_url, suggested_main=main_stream_for(url) or "",
                     common=COMMON_OBJECTS, more=[c for c in COCO_CLASSES if c not in COMMON_OBJECTS],
                     has_picture=bool(slug and hw.workers.get(slug)))
 
@@ -235,8 +239,17 @@ def register_settings(app, hw, h):
                 zone = [[round(min(1, max(0, float(x))), 4), round(min(1, max(0, float(y))), 4)] for x, y in pts[:40]]
         except (ValueError, TypeError):
             zone = old.zone if old else None
+        record_url = f.get("record_url", "").strip()
+        if record_url:
+            rp, ru = urlsplit(record_url), urlsplit(full)
+            if not rp.password and ru.password and rp.hostname == ru.hostname and rp.username == ru.username:
+                record_url = join_url(record_url, unquote(ru.password))   # same camera: same password
+            if not old or record_url != old.record_url:
+                problem = url_problem(record_url)
+                if problem:
+                    raise ValueError(f"Recording stream: {problem}")
         return CameraConfig(
-            name=name, url=full, enabled="enabled" in f, record="record" in f,
+            name=name, url=full, record_url=record_url, enabled="enabled" in f, record="record" in f,
             face_recognition="face_recognition" in f, notify="notify" in f, objects=objects,
             min_confidence=round(_f(f, "min_confidence", 0.2, 0.95, 0.5), 2),
             motion_threshold=round(_f(f, "motion_pct", 0.05, 10, 0.4) / 100, 5),
@@ -259,6 +272,29 @@ def register_settings(app, hw, h):
             flash(str(e), "error")
             return redirect(url_for("settings_camera", slug=old.slug) if old else url_for("settings_camera"))
         persist(f"Saved {cam.name}")
+        return redirect(url_for("settings_cameras"))
+
+    @app.post("/settings/cameras/two-streams")
+    @login_required
+    def settings_two_streams():
+        """Watch each camera's small stream and record its main stream (copied, not decoded)."""
+        changed, skipped = [], []
+        for c in list(cfg.cameras):
+            if c.record_url:
+                continue
+            sub = sub_stream_for(c.url)
+            if not sub or not stream_answers(sub):
+                skipped.append(c.name)
+                continue
+            hw.update_camera(c.slug, replace(c, url=sub, record_url=c.url))
+            changed.append(c.name)
+        if changed:
+            persist(f"Now watching the small stream and recording the main stream for: {', '.join(changed)}")
+        if skipped:
+            flash("Left as they were (no small stream found): " + ", ".join(skipped)
+                  + ". You can set them by hand on each camera's page.", "error" if not changed else "info")
+        if not changed and not skipped:
+            flash("Every camera already uses two streams.")
         return redirect(url_for("settings_cameras"))
 
     @app.post("/settings/cameras/<slug>/delete")
@@ -571,6 +607,7 @@ def register_settings(app, hw, h):
             age = time.time() - w.last_frame_at if w and w.last_frame_at else None
             rows.append({"cam": c, "status": w.status if w else "disabled", "fps": round(w.fps, 1) if w else 0,
                          "age": age, "recording": bool(w and w.event),
+                         "copying": bool(w and w.segments and w.segments.running),
                          "decode": ("Graphics card" if getattr(w.source, "hw", False) else "Processor")
                          if w and w.source and w.status == "online" else None})
         info = {"version": __version__, "python": platform.python_version(), "os": f"{platform.system()} {platform.release()}",
@@ -605,6 +642,8 @@ def register_settings(app, hw, h):
             d["mqtt"]["password"] = ""
         for c in d["cameras"]:
             c["url"] = split_url(c["url"])[0]
+            if c.get("record_url"):
+                c["record_url"] = split_url(c["record_url"])[0]
         return Response(json.dumps(d, indent=2), mimetype="application/json",
                         headers={"Content-Disposition": 'attachment; filename="homewatch-settings.json"'})
 

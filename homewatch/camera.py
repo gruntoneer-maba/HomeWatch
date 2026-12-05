@@ -18,7 +18,7 @@ from .detector import Detection, ObjectDetector, in_zone
 from .events import EventStore
 from .faces import Face, FaceDB, FaceEngine
 from .notify import Notifier
-from .recorder import ClipWriter, MotionDetector, PreRollBuffer
+from .recorder import ClipWriter, MotionDetector, PreRollBuffer, SegmentRecorder
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,7 @@ class RtspSource:
     def __init__(self, url: str, hw: bool = True):
         self.url = url
         self.want_hw = hw
+        self.max_fps = 0.0       # >0: only convert this many frames a second into pictures
         self.hw = False          # True while the graphics card decodes this stream
         self._hw_broken = False  # opening with the card failed once: stay on the processor
         self._frame: np.ndarray | None = None
@@ -58,8 +59,19 @@ class RtspSource:
             log.info("Connected to %s", _redact(self.url))
             self.connected, backoff = True, 1
             got = 0
+            next_due = 0.0
             while not self._stop.is_set():
-                ok, frame = cap.read()
+                # grab() takes the next frame from the stream (it has to, to keep up); turning it into
+                # a picture (retrieve) is skipped for frames nobody would use
+                ok = cap.grab()
+                frame = None
+                if ok:
+                    now = time.monotonic()
+                    if self.max_fps <= 0 or now >= next_due:
+                        next_due = max(next_due + 1.0 / self.max_fps, now) if self.max_fps > 0 else 0.0
+                        ok, frame = cap.retrieve()
+                    else:
+                        continue
                 if not ok:
                     if self.hw and got == 0:
                         # opened on the card but no picture came out: use the processor next time
@@ -145,6 +157,7 @@ class CameraWorker(threading.Thread):
         self.source_factory = source_factory
         self.source = None
         self.encoder = None    # recorder.EncoderChoice shared by all cameras (set by the app)
+        self.segments: SegmentRecorder | None = None   # main stream copied to disk (two-stream cameras)
         self.motion = MotionDetector(cam.motion_threshold)
         self.preroll = PreRollBuffer(cfg.events.pre_roll_seconds, cam.record_fps)
         self.event: ActiveEvent | None = None
@@ -172,6 +185,18 @@ class CameraWorker(threading.Thread):
     # ------------------------------------------------------------------ thread loop
     def run(self):
         src = self.source = self.source_factory(self.cam.url)
+        if hasattr(src, "max_fps"):
+            src.max_fps = self.cam.record_fps
+        if self.cam.record and self.cam.record_url:
+            ev = self.cfg.events
+            seg = SegmentRecorder(self.cam.record_url, self.cfg.data_path / "segments" / self.cam.slug,
+                                  ev.pre_roll_seconds + ev.max_event_seconds + ev.post_roll_seconds + 60,
+                                  name=self.cam.name)
+            if seg.available:
+                self.segments = seg
+                log.info("[%s] recording the main stream without re-encoding", self.cam.name)
+            else:
+                log.warning("[%s] ffmpeg not found: recording the detection stream instead", self.cam.name)
         tick = 1.0 / self.cam.record_fps
         every = max(1, round(self.cam.record_fps / self.cam.analysis_fps))
         n, last_seq = 0, -1
@@ -194,6 +219,8 @@ class CameraWorker(threading.Thread):
             if self.event:
                 self._end_event(time.time())
             src.close()
+            if self.segments:
+                self.segments.close()
 
     def stop(self):
         self._halt.set()
@@ -209,7 +236,7 @@ class CameraWorker(threading.Thread):
         # recording
         if self.event and self.event.writer:
             self.event.writer.write(frame)
-        elif self.cam.record:
+        elif self.cam.record and not self.segments:
             self.preroll.add(frame)
         self._update_live(frame, now)
 
@@ -292,6 +319,9 @@ class CameraWorker(threading.Thread):
             day = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
             (self.clips_dir / day).mkdir(exist_ok=True)
             rel = f"clips/{self.cam.slug}/{day}/{eid}.mp4"
+        if self.cam.record and self.segments:
+            ev.clip = rel        # joined from the main stream's pieces when the event ends
+        elif self.cam.record:
             h, w = frame.shape[:2]
             ev.writer = ClipWriter(self.cfg.clip_file(rel), self.cam.record_fps, (w - w % 2, h - h % 2),
                                    encoder=self.encoder)
@@ -310,6 +340,10 @@ class CameraWorker(threading.Thread):
         if ev.writer:
             ev.writer.close()
         self.store.update(ev.id, ended=now)
+        if self.segments and ev.clip:
+            start = ev.started - self.cfg.events.pre_roll_seconds
+            threading.Thread(target=self._join_clip, args=(self.segments, ev.id, ev.clip, start, now),
+                             daemon=True, name=f"clip-{ev.id}").start()
         if ev.unknown_embeddings:
             self.notifier.state(self.cam, "unknown_face", False)
         if self._person_state:
@@ -320,6 +354,13 @@ class CameraWorker(threading.Thread):
                             {"event_id": ev.id, "labels": sorted(ev.labels), "people": sorted(ev.people),
                              "unknown_faces": len(ev.unknown_embeddings),
                              "duration": round(now - ev.started, 1)})
+
+    def _join_clip(self, seg: SegmentRecorder, eid: int, rel: str, start: float, end: float):
+        """Wait for the last piece to be finished, then make the event's clip from the pieces."""
+        time.sleep(seg.SEGMENT * 3 + 2)
+        if not seg.save_clip(start, end, self.cfg.clip_file(rel)):
+            log.warning("[%s] no recording for event %s (main stream unavailable?)", self.cam.name, eid)
+            self.store.update(eid, clip="")   # empty: no clip
 
     def _save_snapshot(self, frame, dets, faces) -> bytes:
         jpeg = self._jpeg(self._annotate(frame, dets, faces))

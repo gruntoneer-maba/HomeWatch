@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
@@ -251,3 +253,141 @@ class PreRollBuffer:
         out = list(self.frames)
         self.frames.clear()
         return out
+
+
+class SegmentRecorder:
+    """Records a camera's main (high quality) stream without decoding it.
+
+    ffmpeg copies the stream into short MPEG-TS pieces named after their start time. When an
+    event ends, the pieces covering it (plus the seconds before and after) are joined into an
+    MP4, again without re-encoding. This costs almost no processor time, whatever the resolution.
+    Old pieces are deleted after `keep_seconds`.
+    """
+
+    SEGMENT = 2          # seconds per piece (cameras cut at key frames, so pieces vary)
+    NAME = "%Y%m%d-%H%M%S.ts"
+
+    def __init__(self, url: str, folder: Path, keep_seconds: float, name: str = "camera"):
+        self.url, self.folder, self.keep, self.name = url, folder, max(30.0, keep_seconds), name
+        self.folder.mkdir(parents=True, exist_ok=True)
+        for old in self.folder.glob("*.ts"):
+            old.unlink(missing_ok=True)
+        self.proc: subprocess.Popen | None = None
+        self.running = False
+        self._halt = threading.Event()
+        self._ffmpeg = shutil.which("ffmpeg")
+        self._t = threading.Thread(target=self._run, daemon=True, name=f"segments-{name}")
+        if self._ffmpeg:
+            self._t.start()
+
+    @property
+    def available(self) -> bool:
+        return self._ffmpeg is not None
+
+    def command(self) -> list[str]:
+        cmd = [self._ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+        if self.url.lower().startswith("rtsp"):
+            cmd += ["-rtsp_transport", "tcp", "-timeout", "5000000"]
+        elif "://" not in self.url:
+            cmd += ["-re"]          # a file (tests): read it at normal speed, like a camera
+        return cmd + ["-i", self.url, "-map", "0:v:0", "-c", "copy", "-f", "segment",
+                      "-segment_time", str(self.SEGMENT), "-segment_format", "mpegts",
+                      "-reset_timestamps", "1", "-strftime", "1", str(self.folder / self.NAME)]
+
+    def _run(self):
+        backoff = 2
+        while not self._halt.is_set():
+            started = time.monotonic()
+            errlog = self.folder / "ffmpeg-errors.log"
+            try:
+                # errors go to a file: a pipe nobody reads would fill up and stall ffmpeg
+                with open(errlog, "wb") as err_out:
+                    self.proc = subprocess.Popen(self.command(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                                 stderr=err_out, **_no_window())
+            except OSError as e:
+                log.error("[%s] can't start ffmpeg for recording: %s", self.name, e)
+                return
+            self.running = True
+            last_clean = 0.0
+            while self.proc.poll() is None and not self._halt.is_set():
+                if time.monotonic() - last_clean > 10:
+                    self._clean()
+                    last_clean = time.monotonic()
+                self._halt.wait(1)
+            self.running = False
+            if self._halt.is_set():
+                break
+            try:
+                err = errlog.read_bytes()[-2000:].decode(errors="replace").strip()
+            except OSError:
+                err = ""
+            err = re.sub(r"://[^/@\s]+@", "://***@", err)   # ffmpeg repeats the address, password and all
+            log.warning("[%s] recording stream stopped%s - retrying in %ss", self.name,
+                        f": {err.splitlines()[-1][:200]}" if err else "", backoff)
+            backoff = 2 if time.monotonic() - started > 60 else min(backoff * 2, 60)
+            self._halt.wait(backoff)
+        self._stop_proc()
+
+    def _stop_proc(self):
+        p = self.proc
+        if p and p.poll() is None:
+            try:
+                p.terminate()
+                p.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                p.kill()
+
+    def _clean(self):
+        cutoff = time.time() - self.keep
+        for seg, start in self.segments():
+            if start < cutoff - self.SEGMENT * 3:
+                seg.unlink(missing_ok=True)
+
+    def segments(self) -> list[tuple[Path, float]]:
+        out = []
+        for p in self.folder.glob("*.ts"):
+            try:
+                out.append((p, time.mktime(time.strptime(p.stem, "%Y%m%d-%H%M%S"))))
+            except ValueError:
+                continue
+        return sorted(out, key=lambda x: x[1])
+
+    def save_clip(self, start: float, end: float, out: Path) -> bool:
+        """Join the pieces covering [start, end] into an MP4. Pieces still being written are
+        left out, so call this a few seconds after `end`."""
+        segs = self.segments()
+        chosen = []
+        for i, (p, s) in enumerate(segs):
+            nxt = segs[i + 1][1] if i + 1 < len(segs) else None
+            if nxt is None:
+                break                       # still being written
+            if nxt > start and s <= end:
+                chosen.append(p)
+        if not chosen:
+            return False
+        out.parent.mkdir(parents=True, exist_ok=True)
+        listing = out.with_suffix(".txt")
+        listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in chosen), encoding="utf-8")
+        tmp = out.with_name(out.stem + ".part.mp4")
+        cmd = [self._ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0",
+               "-i", str(listing), "-c", "copy", "-movflags", "+faststart", str(tmp)]
+        try:
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                               timeout=120, **_no_window())
+            ok = r.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0
+            if ok:
+                tmp.replace(out)
+            else:
+                log.error("[%s] couldn't join clip %s: %s", self.name, out.name,
+                          r.stderr.decode(errors="replace").strip()[:300])
+            return ok
+        except (OSError, subprocess.SubprocessError) as e:
+            log.error("[%s] couldn't join clip %s: %s", self.name, out.name, e)
+            return False
+        finally:
+            listing.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
+
+    def close(self):
+        self._halt.set()
+        self._stop_proc()
