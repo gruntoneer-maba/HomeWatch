@@ -123,7 +123,7 @@ jobs:
           $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
           "## HomeWatch for Windows $env:APP_VERSION`nInstaller: $size MB, installed, ran and uninstalled cleanly." >> $env:GITHUB_STEP_SUMMARY
 
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: HomeWatch-Setup-${{ env.APP_VERSION }}
           path: dist/HomeWatch-Setup-*.exe
@@ -152,7 +152,7 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk "dist/HomeWatch-Android-$APP_VERSION.apk"
           echo "## HomeWatch for Android $APP_VERSION" >> "$GITHUB_STEP_SUMMARY"
           echo "APK: $(du -h dist/*.apk | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: HomeWatch-Android-${{ env.APP_VERSION }}
           path: dist/*.apk
