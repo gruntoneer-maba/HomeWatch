@@ -3,7 +3,7 @@
 {% block public %}
 <div class="login-wrap">
   <form method="post" class="login">
-    <span class="brand"><span class="lens" aria-hidden="true"></span>{{ ui.title }}</span>
+    <span class="brand"><img class="lens" src="{{ url_for('static', filename='logo.svg') }}" alt="" width="26" height="26">{{ ui.title }}</span>
     {% with msgs = get_flashed_messages() %}{% for m in msgs %}<div class="flash bad">{{ m }}</div>{% endfor %}{% endwith %}
     <label class="field">Username <input name="username" autocomplete="username" required autofocus></label>
     <label class="field">Password <input name="password" type="password" autocomplete="current-password" required></label>

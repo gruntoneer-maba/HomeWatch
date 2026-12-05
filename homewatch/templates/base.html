@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="dark light">
 <title>{% block title %}{{ page_title|default('') }}{% endblock %}{{ ' · ' if page_title is defined }}{{ ui.title }}</title>
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ version }}">
 <script>
 // Theme before paint: saved choice in this browser wins over the server default.
@@ -18,7 +19,7 @@
 {% if session.user %}
 <div class="app">
   <aside class="rail" id="rail">
-    <a class="brand" href="/"><span class="lens" aria-hidden="true"></span>{{ ui.title }}</a>
+    <a class="brand" href="/"><img class="lens" src="{{ url_for('static', filename='logo.svg') }}" alt="" width="26" height="26">{{ ui.title }}</a>
     {% set p = request.path %}
     <a class="nav {{ 'on' if p == '/' }}" href="/"><svg class="icon"><use href="#i-dash"/></svg>Dashboard</a>
     <a class="nav {{ 'on' if p.startswith('/live') or p.startswith('/camera/') }}" href="/live"><svg class="icon"><use href="#i-live"/></svg>Live view</a>

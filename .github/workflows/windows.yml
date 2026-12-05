@@ -1,13 +1,14 @@
 name: Windows app
 
 # Builds HomeWatch-Setup-x.y.z.N.exe, tests it (starts the app, checks the web page,
-# installs and uninstalls it), and publishes it as a GitHub release on pushes to main.
+# installs and uninstalls it), builds the Android app (HomeWatch-Android-x.y.z.N.apk), and
+# publishes both as a GitHub release on pushes to main.
 on:
   push:
     branches: [main]
-    paths: ['homewatch/**', 'packaging/windows/**', 'requirements.txt', '.github/workflows/windows.yml']
+    paths: ['homewatch/**', 'packaging/windows/**', 'android/**', 'requirements.txt', '.github/workflows/windows.yml']
   pull_request:
-    paths: ['homewatch/**', 'packaging/windows/**', 'requirements.txt', '.github/workflows/windows.yml']
+    paths: ['homewatch/**', 'packaging/windows/**', 'android/**', 'requirements.txt', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 permissions:
@@ -128,8 +129,37 @@ jobs:
           path: dist/HomeWatch-Setup-*.exe
           retention-days: 14
 
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - name: Version
+        run: |
+          base=$(sed -nE 's/^__version__ = "(.+)"/\1/p' homewatch/__init__.py)
+          echo "APP_VERSION=$base.${{ github.run_number }}" >> "$GITHUB_ENV"
+      - name: Build the APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease -PhwVersionName="$APP_VERSION" -PhwVersionCode="${{ github.run_number }}"
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/HomeWatch-Android-$APP_VERSION.apk"
+          echo "## HomeWatch for Android $APP_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "APK: $(du -h dist/*.apk | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: HomeWatch-Android-${{ env.APP_VERSION }}
+          path: dist/*.apk
+          if-no-files-found: error
+
   release:
-    needs: build
+    needs: [build, android]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -137,7 +167,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          pattern: HomeWatch-Setup-*
+          pattern: HomeWatch-*
           merge-multiple: true
       - name: Version
         run: echo "APP_VERSION=$(ls HomeWatch-Setup-*.exe | sed -E 's/HomeWatch-Setup-(.*)\.exe/\1/')" >> "$GITHUB_ENV"
@@ -145,15 +175,19 @@ jobs:
         with:
           tag_name: v${{ env.APP_VERSION }}
           target_commitish: ${{ github.sha }}
-          name: HomeWatch for Windows ${{ env.APP_VERSION }}
+          name: HomeWatch ${{ env.APP_VERSION }}
           make_latest: true
-          files: HomeWatch-Setup-*.exe
+          files: |
+            HomeWatch-Setup-*.exe
+            HomeWatch-Android-*.apk
           body: |
             Built from commit ${{ github.sha }} by this repository's "Windows app" workflow. The detection models are checked against pinned SHA-256 fingerprints and ffmpeg against BtbN's published checksums.
 
             Download **HomeWatch-Setup-${{ env.APP_VERSION }}.exe** and run it. No administrator rights are needed.
 
             Windows may show "Windows protected your PC" because the installer isn't code-signed yet: click **More info**, then **Run anyway**.
+
+            **Android:** download **HomeWatch-Android-${{ env.APP_VERSION }}.apk** on the phone and open it (allow installing from your browser when asked). Sign in with the address shown in HomeWatch under Settings > Sign-in & access > Phones. To watch away from home, use Tailscale on the phone and the computer.
 
             On first start HomeWatch shows your sign-in password. Add your cameras with **HomeWatch settings** in the Start menu, then use **Stop HomeWatch** and start it again.
 

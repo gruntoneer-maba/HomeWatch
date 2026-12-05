@@ -44,6 +44,24 @@ Download **HomeWatch-Setup-x.y.z.exe** from the [latest release](https://github.
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn about it: choose **More info**, then **Run anyway**.
 
+## Android app
+
+Each release also has **HomeWatch-Android-x.y.z.N.apk**, a native app for Android 8 and newer:
+
+- **Live**: every camera in a grid of 1, 2 or 3 columns. Tap one for full screen, and pinch to zoom.
+- **Events**: filter by people, unknown faces or starred. Each event plays its clip, can be starred or deleted, and shows any unknown faces.
+- **Alerts**: notifications with a picture. You choose unknown faces only, any person, or everything.
+
+To set it up:
+
+1. On the HomeWatch computer, open **Settings > Sign-in & access**. Choose *Phones and computers on my home network* and restart HomeWatch.
+2. To watch away from home, install [Tailscale](https://tailscale.com) on the computer and on the phone, signed in to the same account. Nothing is opened to the internet.
+3. Install the APK on the phone and sign in. Use the address listed under **Phones** on that page, with your HomeWatch username and password.
+
+Each phone gets its own key. You can remove a phone on the same page, and changing the HomeWatch password signs every phone out.
+
+The APK is signed with a key kept in this repository, so new versions install over old ones. That is fine for your own phones. Before giving the app to anyone else, build it with your own key (the `HW_KEYSTORE_*` variables in `android/app/build.gradle.kts`).
+
 ## Quick start (Docker, recommended)
 
 ```bash
