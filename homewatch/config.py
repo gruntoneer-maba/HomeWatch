@@ -15,8 +15,9 @@ DEFAULT_OBJECTS = ["person", "car", "truck", "motorcycle", "bicycle", "dog", "ca
 @dataclass
 class CameraConfig:
     name: str
-    url: str
+    url: str                           # stream used for detection and the live view (a small one is best)
     enabled: bool = True
+    record_url: str = ""               # optional main (high quality) stream, recorded without decoding
     analysis_fps: float = 5.0          # how often frames are analysed
     record_fps: float = 10.0           # fps of saved clips
     motion_threshold: float = 0.004    # fraction of frame that must change

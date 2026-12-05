@@ -32,7 +32,7 @@
     <div><b>{% if tailscale %}http://{{ tailscale }}:{{ web.port }}{% else %}Not found{% endif %}</b><span>Address from anywhere (Tailscale)</span></div>
     <div><b>{% if lan_hint %}http://{{ lan_hint }}:{{ web.port }}{% else %}Not found{% endif %}</b><span>Address at home (Wi-Fi)</span></div>
   </div>
-  {% if not lan_open %}<div class="flash error" style="margin-top:12px">Phones can't connect while HomeWatch only lets in this computer. Choose "Phones and computers on my home network" above.</div>{% endif %}
+  {% if not lan_open %}<div class="flash bad" style="margin-top:12px">Phones can't connect while HomeWatch only lets in this computer. Choose "Phones and computers on my home network" above.</div>{% endif %}
   <p class="hint" style="margin:10px 0 0">{% if not tailscale %}To watch away from home, install Tailscale on this computer and on the phone and sign both in to the same account. {% endif %}Changing the password signs every phone out.</p>
   {% if phones %}
   <table class="cam-table" style="margin-top:14px">

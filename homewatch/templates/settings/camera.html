@@ -16,6 +16,10 @@
     <label class="field">Camera password
       <input name="password" type="password" autocomplete="new-password" placeholder="{{ 'Saved - leave blank to keep' if has_password else 'Only if the address needs one' }}"></label>
   </div>
+  <label class="field" style="margin-top:14px">Recording stream <span class="faint">(optional)</span>
+    <input name="record_url" value="{{ record_url }}" placeholder="{{ suggested_main or 'rtsp://… the camera\'s main stream' }}" autocomplete="off" spellcheck="false">
+    <span class="hint">With this set, the address above is used to watch and this one is recorded in full quality, copied without decoding, which takes almost no processor time. Uses the same camera password.
+      {% if suggested_main and not record_url %}<button type="button" class="sm ghost" onclick="this.closest('label').querySelector('input').value=this.dataset.url" data-url="{{ suggested_main }}">Use {{ suggested_main.split('/')[-1][:40] }}</button>{% endif %}</span></label>
   <div class="row" style="margin-top:10px">
     <button type="button" class="sm" data-test><svg class="icon sm"><use href="#i-camera-shot"/></svg>Test connection</button>
     <span class="small muted" data-test-msg></span>
