@@ -461,7 +461,9 @@ def create_app(hw: HomeWatch) -> Flask:
             finally:  # runs when the viewer disconnects
                 streams.release()
 
-        return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame")
+        # never kept: a cached copy would show one frozen picture instead of the stream
+        return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=frame",
+                        headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"})
 
     # ----------------------------------------------------------------- camera discovery
     def _json() -> dict:

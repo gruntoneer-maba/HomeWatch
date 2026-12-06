@@ -50,7 +50,9 @@
       poll(img, fallbackEvery || 1000);
     };
     img.onload = () => { const t = img.closest(".tile"); t && t.classList.remove("nosignal"); };
-    img.src = `/stream/${encodeURIComponent(img.dataset.slug)}`;
+    // A fresh address every time: with the same address the browser reuses the last picture it has
+    // (from the stream that was just closed) instead of opening a new stream, and the tile freezes.
+    img.src = `/stream/${encodeURIComponent(img.dataset.slug)}?t=${Date.now()}`;
   }
 
   function stopImg(img) {
@@ -251,10 +253,16 @@
     const el = document.documentElement;
     if (document.body.classList.contains("wall-full")) { el.requestFullscreen && el.requestFullscreen().catch(() => {}); }
     else if (document.fullscreenElement) document.exitFullscreen();
-    setTimeout(render, 150);
+    // Continuous video just grows with its tile; only refreshed pictures need asking for a new size.
+    if (state.layout > D.maxStream) setTimeout(render, 150);
   };
   document.querySelector("[data-full]").addEventListener("click", full);
-  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("wall-full")) { document.body.classList.remove("wall-full"); render(); } });
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && document.body.classList.contains("wall-full")) {
+      document.body.classList.remove("wall-full");
+      if (state.layout > D.maxStream) render();
+    }
+  });
 
   // saved views (stored on the server, so they're the same on every device)
   const viewSel = document.querySelector("[data-view]");
