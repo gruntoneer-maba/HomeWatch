@@ -123,3 +123,18 @@ def test_webhook_secret_not_logged():
         assert "9f8e7d6c5b4a" not in text and "<webhook" in text
     finally:
         n.close()
+
+
+def test_live_stream_never_cached(client):
+    """A cached stream shows one frozen picture: the browser must open a new stream each time."""
+    from pathlib import Path
+
+    login(client)
+    if not client.hw.workers:
+        pytest.skip("no camera workers in this fixture")
+    slug = next(iter(client.hw.workers))
+    r = client.get(f"/stream/{slug}?t=123", buffered=False)
+    assert r.status_code == 200 and "no-store" in r.headers["Cache-Control"]
+    r.close()
+    js = (Path(__file__).parent.parent / "homewatch/static/live.js").read_text()
+    assert "/stream/${encodeURIComponent(img.dataset.slug)}?t=${Date.now()}" in js
