@@ -13,7 +13,7 @@
       <span class="hint">{% if providers %}Available here: {{ providers|map('replace', 'ExecutionProvider', '')|map('replace', 'Dml', 'DirectML')|join(', ') }}.{% endif %}
         If the graphics card can't be used, HomeWatch falls back to the processor by itself.</span></label>
   </div>
-  <h3 style="margin:22px 0 6px">Video on the graphics card</h3>
+  <h3 style="margin:22px 0 6px" id="gpu">Video on the graphics card</h3>
   <p class="hint" style="margin:0 0 12px">Unpacking camera video and compressing clips are the heaviest jobs after detection. The graphics card can do both and leave the processor free.</p>
   <input type="hidden" name="gpu_section" value="1">
   <div class="form-grid">
@@ -30,6 +30,23 @@
       <span class="hint">{% if gpu.encoder.probing %}Checking which encoders this computer has…{% else %}Now using: {{ gpu.encoder.current_name }}.{% if gpu.encoder.failed %} Stopped using {% for k in gpu.encoder.failed %}{{ encoder_names[k] }}{{ ', ' if not loop.last }}{% endfor %} after it failed.{% endif %}{% endif %}
         If the card's encoder fails, recording carries on with the processor.</span></label>
   </div>
+  {% if gpus|length > 1 %}
+  <div class="form-grid" style="margin-top:12px">
+    <label class="field">Graphics card for camera video
+      <select name="decode_gpu">
+        <option value="auto" {{ 'selected' if d.decode_gpu == 'auto' }}>Automatic</option>
+        {% for g in gpus %}<option value="{{ g.name }}" {{ 'selected' if d.decode_gpu == g.name }}>{{ g.name }}</option>{% endfor %}
+      </select>
+      <span class="hint">Now: {{ decode_card }}</span></label>
+    <label class="field">Graphics card for object detection
+      <select name="detect_gpu">
+        <option value="auto" {{ 'selected' if d.detect_gpu == 'auto' }}>Automatic</option>
+        {% for g in gpus %}<option value="{{ g.name }}" {{ 'selected' if d.detect_gpu == g.name }}>{{ g.name }}</option>{% endfor %}
+      </select>
+      <span class="hint">Now: {{ detect_card }}</span></label>
+  </div>
+  <p class="hint" style="margin:6px 0 0">Giving each job its own card stops one card running out of memory, which can make its driver crash. Automatic puts video on the Intel chip and detection on the other card. Changes apply after a restart.</p>
+  {% endif %}
   <h3 style="margin:22px 0 10px">Face recognition</h3>
   <div class="form-grid">
     <label class="field">Match strictness

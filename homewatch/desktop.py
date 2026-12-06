@@ -199,6 +199,27 @@ def request_stop(root: Path) -> None:
     (root / STOP_FILE).write_text(str(time.time()), encoding="utf-8")
 
 
+def wait_until_stopped(root: Path, timeout: float = 90) -> bool:
+    """After a stop request: wait until HomeWatch has finished saving and let go of its port."""
+    try:
+        from .config import load_config
+
+        cfg = load_config(root / "config.yaml")
+        host, port = cfg.web.host, cfg.web.port
+    except Exception:  # noqa: BLE001 - no settings yet: nothing is running
+        return True
+    if not port_in_use(host, port):          # not running: nobody will pick the request up
+        (root / STOP_FILE).unlink(missing_ok=True)
+        return True
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if not port_in_use(host, port):
+            time.sleep(2)          # the supervisor closes right after
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def watch_for_stop(root: Path, on_stop, interval: float = 1.0) -> threading.Thread:
     """Calls on_stop() once a stop request file appears (written by `HomeWatch.exe --stop`)."""
     flag = root / STOP_FILE
@@ -424,6 +445,7 @@ def setup_logging(root: Path, verbose: bool = False) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog=APP_NAME)
     ap.add_argument("--stop", action="store_true", help="stop the running HomeWatch")
+    ap.add_argument("--wait", action="store_true", help="with --stop: wait until HomeWatch has closed")
     ap.add_argument("--settings", action="store_true", help="open the settings file")
     ap.add_argument("--folder", action="store_true", help="open the HomeWatch data folder")
     ap.add_argument("--reset-password", action="store_true", help="set a new random web password")
@@ -440,6 +462,8 @@ def main(argv=None) -> int:
 
     if args.stop:
         request_stop(root)
+        if args.wait:
+            wait_until_stopped(root)
         return 0
     if args.uninstall_info:
         write_uninstall_info(root / "config.yaml", Path(args.uninstall_info))
@@ -486,12 +510,27 @@ def main(argv=None) -> int:
                                f"Start menu, or set a password of 8+ characters in:\n{cfg_path}")
         return 2
 
+    if first_password:
+        show_password(first_password, cfg_path, first_start=True)
+
+    from . import watchdog
+
+    if os.name == "nt" and not watchdog.is_child() and not os.environ.get("HOMEWATCH_NO_WATCHDOG"):
+        # This process only keeps HomeWatch running: it starts HomeWatch as a second process and
+        # starts it again if it ever dies (e.g. a graphics driver crash inside it).
+        watchdog.setup_log(root)
+        watchdog.log.info("Starting HomeWatch; it will be started again if it stops unexpectedly")
+        if not args.no_browser:
+            threading.Timer(2.5, webbrowser.open, args=(url,)).start()
+        cmd = restart.child_command()
+        return watchdog.supervise(cmd, root / STOP_FILE, restart.ENV_FLAG)
+
     setup_logging(root, args.verbose)
     log = logging.getLogger("homewatch.desktop")
     os.chdir(root)
-
-    if first_password:
-        show_password(first_password, cfg_path, first_start=True)
+    recovered = watchdog.recovered_info()
+    if recovered:
+        log.warning("HomeWatch was started again after it stopped unexpectedly: %s", recovered["why"])
 
     from .app import HomeWatch
     from .web import create_app
@@ -503,6 +542,7 @@ def main(argv=None) -> int:
         show_message(APP_NAME, f"HomeWatch couldn't start:\n\n{exc}\n\nDetails are in {root / 'homewatch.log'}")
         return 1
     hw.restart = restart.make_restarter(hw)
+    hw.recovered = recovered
     hw.start()
     app = create_app(hw)
 

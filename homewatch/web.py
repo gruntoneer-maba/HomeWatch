@@ -130,6 +130,9 @@ def create_app(hw: HomeWatch) -> Flask:
             session["csrf"] = secrets.token_hex(16)
         ctx = {"csrf": session["csrf"], "cameras": hw.cfg.cameras, "now": time.time(), "ui": hw.cfg.ui,
                "version": __version__}
+        rec = getattr(hw, "recovered", None)
+        if rec and time.time() - rec["at"] < 86400:
+            ctx["recovered"] = rec        # HomeWatch restarted itself after a crash in the last day
         if session.get("user"):
             enabled = [c for c in hw.cfg.cameras if c.enabled]
             ctx.update(cams_enabled=len(enabled),

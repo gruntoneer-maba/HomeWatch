@@ -1,0 +1,8 @@
+{% if recovered %}
+<div class="flash bad" role="status" style="margin-bottom:16px">
+  HomeWatch stopped unexpectedly at {{ recovered.at|time }} and started itself again: {{ recovered.why }}.
+  {% if recovered.recent > 1 %}That's {{ recovered.recent }} times in the last hour.{% endif %}
+  Recordings from the few seconds it was down are missing.
+  {% if 'graphics' in recovered.why %}If it keeps happening, give video and detection different graphics cards in <a href="/settings/detection#gpu">Settings &gt; Detection</a>, or update the graphics driver.{% endif %}
+</div>
+{% endif %}

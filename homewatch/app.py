@@ -13,6 +13,7 @@ from .config import CameraConfig, Config, save_config
 from .events import EventStore
 from .faces import FaceDB, OpenCVFaceEngine
 from .notify import Notifier
+from .gpus import choose, describe, list_adapters
 from .recorder import ENCODERS, EncoderChoice
 
 log = logging.getLogger(__name__)
@@ -23,13 +24,20 @@ class HomeWatch:
         self.cfg = cfg
         data = cfg.data_path
         data.mkdir(parents=True, exist_ok=True)
+        # which graphics card unpacks video and which runs detection (two cards: one job each)
+        self.gpus = list_adapters()
+        self.decode_gpu, self.detect_gpu = choose(self.gpus, cfg.detection.decode_gpu, cfg.detection.detect_gpu)
+        if self.gpus:
+            log.info("Graphics cards: %s. Video: %s. Detection: %s", "; ".join(g["name"] for g in self.gpus),
+                     describe(self.decode_gpu), describe(self.detect_gpu))
         if detector is None or face_engine is None:
             from .detector import make_detector
             from .models import ensure_models
 
             paths = ensure_models(cfg.detection)
             device = "cuda" if cfg.detection.use_cuda else cfg.detection.device
-            detector = detector or make_detector(str(paths["object"]), device)
+            detector = detector or make_detector(str(paths["object"]), device,
+                                                 self.detect_gpu["index"] if self.detect_gpu else None)
             face_engine = face_engine or OpenCVFaceEngine(str(paths["face_detect"]),
                                                           str(paths["face_recognize"]))
         self.detector = detector
@@ -37,6 +45,7 @@ class HomeWatch:
         self.started_at = time.time()
         self.restart = None   # set by the launcher: a callable that restarts the program
         self.shutdown = None  # set by the Windows launcher: a callable that closes HomeWatch (not Windows)
+        self.recovered = None  # set by the launcher after a crash: {"at", "why", "recent"}
         self.pending_paths: dict = {}   # folders chosen on the Settings page, used from the next start
         self.pending_moves: list = []
         self.restart_needed: set[str] = set()
@@ -47,7 +56,8 @@ class HomeWatch:
         self.notifier = Notifier(cfg.mqtt, cfg.webhook, cfg.cameras, cfg.email)
         if source_factory is RtspSource:
             # read the setting each time so a change applies when a camera restarts
-            source_factory = lambda url: RtspSource(url, hw=self.cfg.detection.hw_decode)  # noqa: E731
+            card = self.decode_gpu["index"] if self.decode_gpu else -1
+            source_factory = lambda url: RtspSource(url, hw=self.cfg.detection.hw_decode, hw_device=card)  # noqa: E731
         self.source_factory = source_factory
         self.encoder = EncoderChoice(cfg.events.video_encoder)
         self._cam_lock = threading.Lock()

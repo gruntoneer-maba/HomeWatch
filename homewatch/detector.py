@@ -126,7 +126,7 @@ PROVIDERS = {
 class OrtYoloxDetector:
     """YOLOX on ONNX Runtime - lets the GPU do the work (DirectML on Windows, CUDA on Linux)."""
 
-    def __init__(self, model_path: str, device: str = "auto", input_size: int = 640):
+    def __init__(self, model_path: str, device: str = "auto", input_size: int = 640, gpu_index: int | None = None):
         import onnxruntime as ort
 
         self.size = input_size
@@ -143,6 +143,7 @@ class OrtYoloxDetector:
                             device, ", ".join(available))
         self._ort = ort
         self.model_path = model_path
+        self.gpu_index = gpu_index    # DXGI card number for DirectML; None = Windows' choice
         # DirectML can't run one session from several threads at once (every camera has its own
         # thread), so inferences take turns. On the CPU this costs little: ONNX Runtime already
         # uses all cores for each one.
@@ -163,11 +164,15 @@ class OrtYoloxDetector:
     def _open(self, providers: list[str]):
         ort = self._ort
         opts = ort.SessionOptions()
+        chosen: list = list(providers)
         if PROVIDERS["directml"] in providers:
             # DirectML requires these settings
             opts.enable_mem_pattern = False
             opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        self.sess = ort.InferenceSession(self.model_path, opts, providers=providers + [PROVIDERS["cpu"]])
+            if self.gpu_index is not None:
+                chosen[providers.index(PROVIDERS["directml"])] = (PROVIDERS["directml"],
+                                                                   {"device_id": str(self.gpu_index)})
+        self.sess = ort.InferenceSession(self.model_path, opts, providers=chosen + [PROVIDERS["cpu"]])
         self.input_name = self.sess.get_inputs()[0].name
 
     def _warm_up(self):
@@ -196,11 +201,11 @@ class OrtYoloxDetector:
                 for d in decode_yolox(raw, scale, self.size, min_confidence)]
 
 
-def make_detector(model_path: str, device: str = "auto"):
+def make_detector(model_path: str, device: str = "auto", gpu_index: int | None = None):
     """Prefer ONNX Runtime (GPU capable); fall back to OpenCV DNN if it isn't installed."""
     try:
         import onnxruntime  # noqa: F401
-        return OrtYoloxDetector(model_path, device)
+        return OrtYoloxDetector(model_path, device, gpu_index=gpu_index)
     except ImportError:
         log.info("onnxruntime not installed - using OpenCV DNN on the processor")
     except Exception:  # noqa: BLE001
