@@ -97,7 +97,10 @@ jobs:
           if (-not (Select-String -Path $log -Pattern "started again after it stopped unexpectedly" -Quiet)) { throw "The restart after a crash wasn't logged" }
           & $exe --stop --wait
           if (-not $p.WaitForExit(30000)) { Stop-Process $p -Force; throw "HomeWatch didn't stop when asked" }
-          if (Get-Process HomeWatch -ErrorAction SilentlyContinue) { throw "A HomeWatch process was left running" }
+          Start-Sleep -Seconds 2
+          # ($p's own entry stays listed while this script holds it, so leave it out)
+          $left = Get-CimInstance Win32_Process -Filter "Name='HomeWatch.exe'" | Where-Object { $_.ProcessId -ne $p.Id }
+          if ($left) { $left | Format-Table ProcessId, ParentProcessId, CommandLine -AutoSize | Out-String | Write-Host; throw "A HomeWatch process was left running" }
           Write-Host "Started, served the login page, came back after being killed and stopped cleanly."
 
       - name: Build the installer
