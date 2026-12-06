@@ -60,8 +60,9 @@ var
 begin
   if FileExists(ExePath) then
   begin
-    Exec(ExePath, '--stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Sleep(4000);
+    { --wait returns once HomeWatch has saved its recordings and closed (at most 90 s) }
+    Exec(ExePath, '--stop --wait', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(1000);
   end;
 end;
 

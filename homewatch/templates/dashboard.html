@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block actions %}<a class="btn sm" href="/live"><svg class="icon sm"><use href="#i-live"/></svg>Open live view</a>{% endblock %}
 {% block body %}
+{% include "_recovered.html" %}
 {% set online = cams|selectattr("status", "equalto", "online")|list|length %}
 {% set enabled = cams|rejectattr("status", "equalto", "disabled")|list|length %}
 <section class="kpis" aria-label="Today at a glance">

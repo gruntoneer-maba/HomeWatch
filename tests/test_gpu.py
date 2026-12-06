@@ -145,7 +145,7 @@ class FakeCap:
 
 def _source(hw=True):
     s = RtspSource.__new__(RtspSource)       # no reader thread
-    s.url, s.want_hw, s.hw, s._hw_broken = "rtsp://cam/1", hw, False, False
+    s.url, s.want_hw, s.hw, s._hw_broken, s.hw_device = "rtsp://cam/1", hw, False, False, -1
     return s
 
 

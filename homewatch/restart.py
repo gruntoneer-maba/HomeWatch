@@ -40,6 +40,12 @@ def wait_until_free(host: str, port: int, timeout: float = 30) -> bool:
     return False
 
 
+def child_command() -> list[str]:
+    """How the supervisor starts HomeWatch: the same program, without opening the browser."""
+    cmd = _command()
+    return cmd if "--no-browser" in cmd else [*cmd, "--no-browser"]
+
+
 def _command() -> list[str]:
     if getattr(sys, "frozen", False):                      # Windows app (PyInstaller)
         return [sys.executable, *sys.argv[1:]]
@@ -87,6 +93,10 @@ def restart_now(hw, moves: list[tuple[Path, Path]] | None = None) -> None:
     logging.shutdown()
     if Path("/.dockerenv").exists():
         os._exit(3)  # Docker's restart policy starts us again
+    from .watchdog import RESTART_CODE, is_child
+
+    if is_child():
+        os._exit(RESTART_CODE)   # the supervisor starts HomeWatch again
     env = {**os.environ, ENV_FLAG: "1"}
     kw: dict = {"env": env, "close_fds": True}
     if os.name == "nt":

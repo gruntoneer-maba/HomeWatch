@@ -1,5 +1,6 @@
 {% extends "settings/_layout.html" %}
 {% block settings %}
+{% include "_recovered.html" %}
 <section class="panel">
   <div class="panel-head"><h2>System</h2>
     {% if can_restart %}<form method="post" action="/settings/system/restart" onsubmit="return confirm('Restart HomeWatch now? Cameras pause for a few seconds.')">

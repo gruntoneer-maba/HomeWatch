@@ -45,6 +45,8 @@ class DetectionConfig:
     device: str = "auto"                 # auto | directml | cuda | cpu (where object detection runs)
     use_cuda: bool = False               # older setting; same as device: cuda
     hw_decode: bool = True               # decode camera streams on the graphics card when possible
+    decode_gpu: str = "auto"             # graphics card (by name) that unpacks video; auto: the Intel chip if there are two
+    detect_gpu: str = "auto"             # graphics card (by name) that runs object detection with DirectML
 
 
 @dataclass

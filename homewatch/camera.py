@@ -31,9 +31,10 @@ COLORS = {"known": (80, 200, 80), "unknown": (40, 40, 230), "object": (230, 160,
 class RtspSource:
     """Reads frames on a background thread and keeps only the newest (avoids RTSP lag)."""
 
-    def __init__(self, url: str, hw: bool = True):
+    def __init__(self, url: str, hw: bool = True, hw_device: int = -1):
         self.url = url
         self.want_hw = hw
+        self.hw_device = hw_device   # graphics card number for decoding; -1 = Windows' choice
         self.max_fps = 0.0       # >0: only convert this many frames a second into pictures
         self.hw = False          # True while the graphics card decodes this stream
         self._hw_broken = False  # opening with the card failed once: stay on the processor
@@ -95,6 +96,9 @@ class RtspSource:
         accel = getattr(cv2, "CAP_PROP_HW_ACCELERATION", None)
         if self.want_hw and not self._hw_broken and accel is not None:
             params = [accel, getattr(cv2, "VIDEO_ACCELERATION_ANY", 1)]
+            device_prop = getattr(cv2, "CAP_PROP_HW_DEVICE", None)
+            if self.hw_device >= 0 and device_prop is not None:
+                params += [device_prop, self.hw_device]
             try:
                 cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG, params)
             except cv2.error:

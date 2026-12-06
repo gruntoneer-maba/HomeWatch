@@ -32,6 +32,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from . import __version__, discovery
 from .config import DEVICES, LAYOUTS, CameraConfig, config_dict
 from .detector import COCO_CLASSES
+from .gpus import describe
 from .recorder import ENCODER_NAMES, ENCODERS
 from .safety import safe_folder
 from .streams import main_stream_for, stream_answers, sub_stream_for
@@ -360,13 +361,20 @@ def register_settings(app, hw, h):
                     return redirect(url_for("settings_detection"))
             restart = device != d.device or model_dir != d.model_dir or (d.use_cuda and device != "cuda")
             hw_decode = d.hw_decode
+            decode_gpu, detect_gpu = d.decode_gpu, d.detect_gpu
+            names = {g["name"] for g in hw.gpus}
             if f.get("gpu_section"):
                 hw_decode = f.get("hw_decode") == "1"
+                if "decode_gpu" in f:
+                    decode_gpu = f["decode_gpu"] if f["decode_gpu"] in names else "auto"
+                if "detect_gpu" in f:
+                    detect_gpu = f["detect_gpu"] if f["detect_gpu"] in names else "auto"
                 enc = f.get("video_encoder") if f.get("video_encoder") in ENCODER_CHOICES else "auto"
                 if enc != cfg.events.video_encoder:
                     cfg.events = replace(cfg.events, video_encoder=enc)
                     hw.set_video_encoder(enc)
             cfg.detection = replace(d, device=device, use_cuda=False, model_dir=model_dir, hw_decode=hw_decode,
+                                    decode_gpu=decode_gpu, detect_gpu=detect_gpu,
                                     face_match_threshold=round(_f(f, "face_threshold", 0.3, 0.8, 0.4), 2),
                                     face_min_size=_f(f, "face_min_size", 20, 200, 40, int))
             hw.facedb.threshold = cfg.detection.face_match_threshold
@@ -375,6 +383,8 @@ def register_settings(app, hw, h):
                 reasons.append("detection processor or models folder")
             if hw_decode != d.hw_decode:
                 reasons.append("video decoding")
+            if (decode_gpu, detect_gpu) != (d.decode_gpu, d.detect_gpu):
+                reasons.append("graphics card choice")
             persist("Detection settings saved", " and ".join(reasons) or None)
             return redirect(url_for("settings_detection"))
         try:
@@ -383,7 +393,8 @@ def register_settings(app, hw, h):
         except Exception:  # noqa: BLE001
             providers = []
         return page("detection", d=d, running_on=getattr(hw.detector, "device", "CPU"), providers=providers,
-                    gpu=hw.gpu_status(), encoder_pref=cfg.events.video_encoder,
+                    gpu=hw.gpu_status(), encoder_pref=cfg.events.video_encoder, gpus=hw.gpus,
+                    decode_card=describe(hw.decode_gpu), detect_card=describe(hw.detect_gpu),
                     encoder_names=ENCODER_NAMES)
 
     # ------------------------------------------------------------------ recording & storage

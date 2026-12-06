@@ -79,9 +79,26 @@ jobs:
           if (Select-String -Path $log -Pattern "ffmpeg not found" -Quiet) { throw "Bundled ffmpeg wasn't found" }
           # the bundled ONNX Runtime ran the real detection model (on the GPU, or the CPU on this runner)
           if (-not (Select-String -Path $log -Pattern "Object detection running on" -Quiet)) { throw "ONNX Runtime didn't load the detection model" }
-          & $exe --stop
+          # crash recovery: kill the HomeWatch process (not the supervisor) and expect it back
+          $child = Get-CimInstance Win32_Process -Filter "Name='HomeWatch.exe'" | Where-Object { $_.ParentProcessId -eq $p.Id }
+          if (-not $child) { throw "No HomeWatch process under the supervisor" }
+          Stop-Process -Id $child.ProcessId -Force
+          Start-Sleep -Seconds 3
+          $back = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            try {
+              $r = Invoke-WebRequest "http://127.0.0.1:8080/login" -UseBasicParsing -TimeoutSec 3
+              if ($r.StatusCode -eq 200) { $back = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 2
+          }
+          Get-Content (Join-Path $env:LOCALAPPDATA "HomeWatch/watchdog.log")
+          if (-not $back) { throw "HomeWatch didn't start again after it was killed" }
+          if (-not (Select-String -Path $log -Pattern "started again after it stopped unexpectedly" -Quiet)) { throw "The restart after a crash wasn't logged" }
+          & $exe --stop --wait
           if (-not $p.WaitForExit(30000)) { Stop-Process $p -Force; throw "HomeWatch didn't stop when asked" }
-          Write-Host "Started, served the login page and stopped cleanly."
+          if (Get-Process HomeWatch -ErrorAction SilentlyContinue) { throw "A HomeWatch process was left running" }
+          Write-Host "Started, served the login page, came back after being killed and stopped cleanly."
 
       - name: Build the installer
         run: |
