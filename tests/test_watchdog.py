@@ -106,7 +106,12 @@ def test_choose_cards():
     assert gpus.choose([INTEL, RADEON], "auto", INTEL["name"]) == (INTEL, INTEL)
     assert gpus.choose([INTEL, RADEON], "Gone card", "auto") == (None, RADEON)   # removed card: Windows decides
     assert gpus.describe(RADEON) == "Radeon (TM) Pro WX 5100 (4 GB)" and gpus.describe(None) == "Chosen by Windows"
-    assert gpus.list_adapters() == []                                 # not Windows here
+    found = gpus.list_adapters()                                      # real cards on Windows, none elsewhere
+    assert isinstance(found, list)
+    if sys.platform != "win32":
+        assert found == []
+    for a in found:
+        assert {"index", "name", "vendor", "memory"} <= set(a)
 
 
 def test_decoding_on_chosen_card(monkeypatch):
