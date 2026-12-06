@@ -55,7 +55,7 @@ jobs:
         run: bandit -r . -x ./.git,./.venv,./venv,./tests -ll -f txt -o bandit-report.txt
       - name: Upload Bandit report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: bandit-report
           path: bandit-report.txt
